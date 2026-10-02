@@ -419,6 +419,8 @@ export interface paths {
         /**
          * Request a password reset email
          * @description Sends a password reset email to the supplied address within the tenant identified by the `X-Tenant-Slug` header. This endpoint is unauthenticated. If the email address does not exist within the tenant, the response is still `200 OK` — this is intentional to prevent user enumeration.
+         *
+         *     The link in the reset email targets the calling frontend. The `Origin` request header is normalised (scheme, host and port only) and, when it is listed in the server's `ALLOWED_ORIGINS`, the link points to `<origin>/reset-password`. If the `Origin` header is absent, malformed, or not in `ALLOWED_ORIGINS`, the link falls back to the server's configured `FRONTEND_RESET_PASSWORD_URL`.
          */
         post: {
             parameters: {
@@ -426,6 +428,8 @@ export interface paths {
                 header: {
                     /** @description Slug that identifies the tenant the user belongs to. Returns 400 if the header is absent or not a string value, and 404 if no tenant matches the supplied slug. */
                     "X-Tenant-Slug": string;
+                    /** @description Origin of the calling frontend (normally set automatically by browsers). If it is listed in the server's `ALLOWED_ORIGINS`, the reset-password email link is `<origin>/reset-password`; otherwise the server falls back to `FRONTEND_RESET_PASSWORD_URL`. */
+                    Origin?: string;
                 };
                 path?: never;
                 cookie?: never;
