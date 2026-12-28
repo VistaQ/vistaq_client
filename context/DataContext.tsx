@@ -1,5 +1,5 @@
 
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import { Prospect, User, UserRole, BadgeTier, Event, CoachingSession, CoachingSessionCreateBody, CoachingSessionUpdateBody, Group, DashboardStats, GroupStats, SalesReport } from '../types';
 import { apiCall } from '../services/apiClient';
 import { toLocalISO } from '../utils/dateUtils';
@@ -94,19 +94,38 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     return null;
   };
 
+  // Identifies the newest prospects fetch, so a slower older one (or one from before
+  // a logout) can't overwrite its result.
+  const prospectsFetchRef = useRef(0);
+
   const fetchProspects = async () => {
     if (!localStorage.getItem('authToken')) return;
 
     const userId = getCurrentUserId();
     if (!userId) return;
 
+    const fetchId = ++prospectsFetchRef.current;
+    const isCurrent = () => fetchId === prospectsFetchRef.current;
+
     setIsLoadingProspects(true);
     try {
-      const res = await apiCall('/prospects');
-      const raw: unknown[] = Array.isArray(res.data) ? res.data : [];
-      setProspects(raw as Prospect[]);
+      // Admins and master trainers get pages, so follow nextToken to the end. Other roles
+      // get everything at once, with no nextToken. Keyed by id because a prospect updated
+      // while we page can appear on two pages.
+      const byId = new Map<string, Prospect>();
+      let nextToken: string | undefined;
+      do {
+        const query = new URLSearchParams({ limit: '100' });
+        if (nextToken) query.set('nextToken', nextToken);
+        const res = await apiCall(`/prospects?${query}`);
+        if (!isCurrent()) return;
+        const page: Prospect[] = Array.isArray(res.data) ? res.data : [];
+        page.forEach(p => byId.set(p.id, p));
+        nextToken = res.nextToken;
+      } while (nextToken);
+      setProspects([...byId.values()]);
     } catch (e) { console.error('[DataContext] fetchProspects:', e); } finally {
-      setIsLoadingProspects(false);
+      if (isCurrent()) setIsLoadingProspects(false);
     }
   };
 
@@ -260,6 +279,8 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       fetchProspects();
       fetchUsers();
     } else {
+      prospectsFetchRef.current++;
+      setIsLoadingProspects(false);
       setProspects([]);
       setUsers([]);
     }
