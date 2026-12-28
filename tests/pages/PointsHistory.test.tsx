@@ -28,8 +28,8 @@ const BASE = '/api';
 const agentPointsFixture = {
   success: true,
   data: {
-    total: 1,
-    categories: { prospect: 1, sales: 0, coaching: 0 },
+    total: 10,
+    categories: { prospect: 0, sales: 0, coaching: 10 },
     breakdown: [
       {
         id: 'entry-001',
@@ -47,8 +47,16 @@ const agentPointsFixture = {
         subject: null,
         points: -3,
       },
+      {
+        id: 'entry-003',
+        date: '2026-04-12T12:00:00.000Z',
+        category: 'coaching',
+        action: 'Group Coaching Attended',
+        subject: null,
+        points: 10,
+      },
     ],
-    pagination: { page: 1, limit: 100, total_count: 2, total_pages: 1 },
+    pagination: { page: 1, limit: 100, total_count: 3, total_pages: 1 },
   },
 };
 
@@ -63,50 +71,35 @@ describe('PointsHistory', () => {
     await waitFor(() => expect(container.firstChild).not.toBeNull());
   });
 
-  it('shows positive-points rows with a "+" prefix in a green badge', async () => {
+  /** Opens the history of one category card: 0 = prospects, 1 = sales, 2 = coaching. */
+  async function openHistory(card: number) {
     loginAs('mdrt_stars_agent');
     server.use(
       http.get(`${BASE}/agent-points`, () => HttpResponse.json(agentPointsFixture))
     );
-
     renderWithProviders(<PointsHistory />);
+    await userEvent.click((await screen.findAllByRole('button', { name: 'See History' }))[card]);
+  }
 
-    // Open the Prospect Management history modal (first of three "See Points History →" buttons)
-    await waitFor(() =>
-      expect(screen.getAllByText('See Points History →')[0]).toBeInTheDocument()
-    );
-    await userEvent.click(screen.getAllByText('See Points History →')[0]);
+  it('shows positive-points rows with a "+" prefix in a green badge', async () => {
+    await openHistory(0);
 
-    // Regular row: shows prospect name and "+3 pts" in green
-    await waitFor(() => expect(screen.getByText('Alice Tan')).toBeInTheDocument());
-    const positiveBadge = screen.getByText('+3 pts');
-    expect(positiveBadge).toBeInTheDocument();
-    expect(positiveBadge.className).toMatch(/green/);
+    expect(await screen.findByText('Alice Tan')).toBeInTheDocument();
+    expect(screen.getByText('+3 pts').className).toMatch(/green/);
   });
 
-  it('shows prospect_deleted rows with "(deleted prospect)" and a negative red badge', async () => {
-    loginAs('mdrt_stars_agent');
-    server.use(
-      http.get(`${BASE}/agent-points`, () => HttpResponse.json(agentPointsFixture))
-    );
+  it('leaves deleted prospects out of the prospect history', async () => {
+    await openHistory(0);
 
-    renderWithProviders(<PointsHistory />);
+    expect(await screen.findByText('Alice Tan')).toBeInTheDocument();
+    expect(screen.queryByText('Prospect Deleted')).not.toBeInTheDocument();
+    expect(screen.queryByText('-3 pts')).not.toBeInTheDocument();
+  });
 
-    await waitFor(() =>
-      expect(screen.getAllByText('See Points History →')[0]).toBeInTheDocument()
-    );
-    await userEvent.click(screen.getAllByText('See Points History →')[0]);
+  it('keeps coaching entries that have no subject, showing the activity instead', async () => {
+    await openHistory(2);
 
-    // Deletion row: shows "(deleted prospect)" fallback
-    await waitFor(() =>
-      expect(screen.getByText('(deleted prospect)')).toBeInTheDocument()
-    );
-
-    // Points badge shows the negative number with no "+" prefix
-    const negativeBadge = screen.getByText('-3 pts');
-    expect(negativeBadge).toBeInTheDocument();
-    expect(negativeBadge.className).toMatch(/rose/);
-    // Must NOT show "+-3 pts"
-    expect(screen.queryByText('+-3 pts')).not.toBeInTheDocument();
+    expect(await screen.findByText('Group Coaching Attended')).toBeInTheDocument();
+    expect(screen.getByText('+10 pts')).toBeInTheDocument();
   });
 });

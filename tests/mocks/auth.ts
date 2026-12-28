@@ -1,4 +1,5 @@
 import td from '../fixtures/testData.json';
+import { trainerGroupMap } from './handlers';
 
 type UserKey = keyof typeof td.users;
 
@@ -17,7 +18,7 @@ export function loginAs(userKey: UserKey) {
     role: raw.role,
     agent_code: raw.agentCode ?? null,
     group_id: raw.groupId ?? null,
-    managed_group_ids: [],
+    managed_group_ids: trainerGroupMap[raw.id] ?? [],
   };
 
   localStorage.setItem('authToken', 'test-token');

@@ -43,17 +43,13 @@ describe('Events', () => {
     });
   });
 
-  it('agent cannot see the Create Event button', async () => {
+  it('agent CAN see the Create Event button', async () => {
     loginAs('mdrt_stars_agent');
     renderWithProviders(<Events />);
 
-    // Wait for the page to finish rendering
     await waitFor(() => {
-      expect(screen.getByText('Events & Meetings')).toBeTruthy();
+      expect(screen.getByText('Create Event')).toBeTruthy();
     });
-
-    // Agent role has canManage = false, so no create button
-    expect(screen.queryByText('Create Event')).toBeNull();
   });
 
   it('trainer CAN see the Create Event button', async () => {

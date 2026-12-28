@@ -27,7 +27,7 @@ const allGroups = Object.values(td.groups).map((g: any) => ({
 const allProspects = (td as any).prospects ?? [];
 
 // Attach trainer managed_group_ids based on the test data structure
-const trainerGroupMap: Record<string, string[]> = {
+export const trainerGroupMap: Record<string, string[]> = {
   [td.users.mdrt_stars_trainer.id]: [td.groups.mdrt_stars.id],
   [td.users.kpi_busters_trainer.id]: [td.groups.kpi_busters.id],
   [td.users.power_rangers_trainer.id]: [td.groups.power_rangers.id],

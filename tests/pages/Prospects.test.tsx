@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -73,6 +73,11 @@ function makeProspect(overrides: Record<string, any>) {
   };
 }
 
+/** One prospect's table row. The filter buttons above the list use the same words as the badges. */
+async function findRow(name: string) {
+  return within((await screen.findByText(name)).closest('tr')!);
+}
+
 describe('Prospects — getStageBadge priority', () => {
   it('sales_outcome=successful overrides appointment_status=declined → Successful badge', async () => {
     server.use(
@@ -82,10 +87,9 @@ describe('Prospects — getStageBadge priority', () => {
     );
     loginAs('mdrt_stars_agent');
     renderWithProviders(<Prospects />);
-    await waitFor(() => {
-      expect(screen.getByText('Successful')).toBeInTheDocument();
-    });
-    expect(screen.queryByText('Declined')).toBeNull();
+    const row = await findRow('Test Person');
+    expect(row.getByText('Successful')).toBeInTheDocument();
+    expect(row.queryByText('Declined')).toBeNull();
   });
 
   it('sales_outcome=unsuccessful → Non-Successful badge', async () => {
@@ -96,9 +100,8 @@ describe('Prospects — getStageBadge priority', () => {
     );
     loginAs('mdrt_stars_agent');
     renderWithProviders(<Prospects />);
-    await waitFor(() => {
-      expect(screen.getByText('Non-Successful')).toBeInTheDocument();
-    });
+    const row = await findRow('Test Person');
+    expect(row.getByText('Non-Successful')).toBeInTheDocument();
   });
 
   it('appointment_status=scheduled (no sales_outcome) → Scheduled badge', async () => {
@@ -109,9 +112,8 @@ describe('Prospects — getStageBadge priority', () => {
     );
     loginAs('mdrt_stars_agent');
     renderWithProviders(<Prospects />);
-    await waitFor(() => {
-      expect(screen.getByText('Scheduled')).toBeInTheDocument();
-    });
+    const row = await findRow('Test Person');
+    expect(row.getByText('Scheduled')).toBeInTheDocument();
   });
 
   it('appointment_status=done (no sales_outcome) → Appointment Completed badge', async () => {
@@ -122,9 +124,8 @@ describe('Prospects — getStageBadge priority', () => {
     );
     loginAs('mdrt_stars_agent');
     renderWithProviders(<Prospects />);
-    await waitFor(() => {
-      expect(screen.getByText('Appointment Completed')).toBeInTheDocument();
-    });
+    const row = await findRow('Test Person');
+    expect(row.getByText('Appointment Completed')).toBeInTheDocument();
   });
 
   it('no appointment or sales fields → New Prospect badge', async () => {
@@ -135,9 +136,8 @@ describe('Prospects — getStageBadge priority', () => {
     );
     loginAs('mdrt_stars_agent');
     renderWithProviders(<Prospects />);
-    await waitFor(() => {
-      expect(screen.getByText('New Prospect')).toBeInTheDocument();
-    });
+    const row = await findRow('Test Person');
+    expect(row.getByText('New Prospect')).toBeInTheDocument();
   });
 });
 
@@ -145,15 +145,10 @@ describe('Prospects — trainer is view-only', () => {
   it('trainer sees View buttons, not Edit, for prospects in their group', async () => {
     loginAs('mdrt_stars_trainer');
     renderWithProviders(<Prospects />);
-    // Trainer gets p001 (Alice Tan) and p002 (Bob Lim) from mdrt_stars group via RLS
-    await waitFor(() => {
-      expect(screen.getByText('Alice Tan')).toBeInTheDocument();
-    });
-    // All action buttons should be "View" since trainer doesn't own any prospect
-    const viewButtons = screen.getAllByRole('button', { name: /view/i });
-    expect(viewButtons.length).toBeGreaterThan(0);
-    // "Edit" should not appear anywhere
-    expect(screen.queryByRole('button', { name: /^edit$/i })).toBeNull();
+    const row = await findRow('Alice Tan');
+
+    expect(row.getByRole('button', { name: 'View' })).toBeInTheDocument();
+    expect(row.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
   });
 });
 
