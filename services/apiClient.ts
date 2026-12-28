@@ -14,6 +14,9 @@ export function getTenantSlug(): string {
   return import.meta.env.VITE_TENANT_SLUG || '';
 }
 
+/** The API's 403 message for a deactivated account, on any endpoint. */
+export const INACTIVE_ACCOUNT_MESSAGE = 'Account is inactive';
+
 export interface ApiError {
   status: number;
   message: string;
@@ -81,7 +84,9 @@ export const apiCall = async <T = any>(endpoint: string, options: ApiCallOptions
     const apiMessage = (data as Record<string, unknown>).message as string || '';
     let message: string;
     switch (response.status) {
-      case 403: message = "You don't have permission to do that."; break;
+      case 403:
+        message = apiMessage === INACTIVE_ACCOUNT_MESSAGE ? apiMessage : "You don't have permission to do that.";
+        break;
       case 429: message = "Too many attempts. Please try again later."; break;
       case 500: message = "Something went wrong. Please try again."; break;
       default:  message = apiMessage || `Request failed with status ${response.status}`;

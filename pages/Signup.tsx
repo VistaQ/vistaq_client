@@ -2,8 +2,9 @@
 import React, { useState, useEffect } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import type { LoginLocationState } from './Login';
 import { apiCall } from '../services/apiClient';
-import { Lock, Mail, User, Users, AlertCircle, Loader2, IdCard, MapPin, WifiOff } from 'lucide-react';
+import { Mail, User, Users, AlertCircle, Loader2, IdCard, MapPin, WifiOff } from 'lucide-react';
 
 type PublicGroup = { id: string; name: string };
 
@@ -37,7 +38,7 @@ const getRegisterErrorMessage = (err: any): { field: 'general' | 'email' | 'agen
 };
 
 const Signup: React.FC = () => {
-  const { register, isAuthenticated } = useAuth();
+  const { register, requestLoginCode, isAuthenticated } = useAuth();
   const navigate = useNavigate();
 
   // All hooks must be declared before any conditional return
@@ -45,7 +46,6 @@ const Signup: React.FC = () => {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [agentCode, setAgentCode] = useState('');
-  const [password, setPassword] = useState('');
   const [groupId, setGroupId] = useState('');
   const [location, setLocation] = useState('');
   const [isAgreed, setIsAgreed] = useState(false);
@@ -54,7 +54,6 @@ const Signup: React.FC = () => {
   const [nameError, setNameError] = useState('');
   const [agentCodeError, setAgentCodeError] = useState('');
   const [emailError, setEmailError] = useState('');
-  const [passwordError, setPasswordError] = useState('');
   const [groupError, setGroupError] = useState('');
   const [locationError, setLocationError] = useState('');
   const [generalError, setGeneralError] = useState('');
@@ -87,7 +86,6 @@ const Signup: React.FC = () => {
     setNameError('');
     setAgentCodeError('');
     setEmailError('');
-    setPasswordError('');
     setGroupError('');
     setLocationError('');
     setGeneralError('');
@@ -106,10 +104,6 @@ const Signup: React.FC = () => {
     }
     if (!EMAIL_REGEX.test(email)) {
       setEmailError('Please enter a valid email address.');
-      valid = false;
-    }
-    if (password.length < 6) {
-      setPasswordError('Password must be at least 6 characters.');
       valid = false;
     }
     if (!groupId) {
@@ -131,9 +125,11 @@ const Signup: React.FC = () => {
 
     setLoading(true);
     try {
-      await register(name, email, password, groupId, agentCode, location);
-      // register() sets currentUser — navigate directly to dashboard
-      navigate('/dashboard', { replace: true });
+      await register(name, email, groupId, agentCode, location);
+      // The account exists from here on, so a failure to send the code is not a registration
+      // error: Login then opens on its email step, where they can ask for the code themselves.
+      const session = await requestLoginCode(email).catch(() => undefined);
+      navigate('/login', { replace: true, state: { email, session, registered: true } satisfies LoginLocationState });
     } catch (err: any) {
       const { field, message } = getRegisterErrorMessage(err);
 
@@ -243,22 +239,6 @@ const Signup: React.FC = () => {
                   )}
                 </p>
               )}
-            </div>
-
-            {/* Password */}
-            <div>
-              <label className="block text-xs font-bold text-gray-500 uppercase tracking-wide mb-1.5">Password</label>
-              <div className="relative">
-                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => { setPassword(e.target.value); setPasswordError(''); }}
-                  className={fieldClass(!!passwordError)}
-                  placeholder="Min. 6 characters"
-                />
-              </div>
-              {passwordError && <p className="text-xs text-red-500 mt-1">{passwordError}</p>}
             </div>
 
             {/* Group */}

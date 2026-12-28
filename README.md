@@ -3,7 +3,7 @@
 ## 1. System Architecture
 **Architecture Style:** Modular Monolith (Logical) / Microservices (Physical scaling).
 **Frontend:** React 19 SPA with TypeScript and Tailwind CSS.
-**Backend:** External REST API at `stg-api.vistaq.co`. Client communicates via `services/apiClient.ts` with JWT auth and tenant-slug headers.
+**Backend:** External REST API at `stg-api.vistaq.co`. Client communicates via `services/apiClient.ts` with JWT auth. Sign-in is passwordless, with an emailed one-time code.
 
 ### High-Level Components
 1.  **Auth Service:** Handles JWT issuance, role validation (RBAC).

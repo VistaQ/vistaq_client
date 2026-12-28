@@ -75,4 +75,11 @@ describe('Profile', () => {
       expect(agentCodeInput).toHaveAttribute('readOnly');
     });
   });
+
+  it('has no password section', async () => {
+    loginAs('mdrt_stars_agent');
+    renderProfile();
+    await screen.findByDisplayValue(td.users.mdrt_stars_agent.email);
+    expect(screen.queryByText(/password/i)).not.toBeInTheDocument();
+  });
 });

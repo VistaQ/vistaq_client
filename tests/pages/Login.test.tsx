@@ -1,156 +1,151 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { server } from '../mocks/server';
+import { TEST_LOGIN_CODE } from '../mocks/handlers';
 import { AuthProvider } from '../../context/AuthContext';
 import Login from '../../pages/Login';
+import td from '../fixtures/testData.json';
 
-function renderLogin(initialPath = '/login') {
+const AGENT_EMAIL = td.users.mdrt_stars_agent.email;
+
+function renderLogin() {
   return render(
-    <MemoryRouter initialEntries={[initialPath]}>
+    <MemoryRouter initialEntries={['/login']}>
       <AuthProvider>
-        <Login />
+        <Routes>
+          <Route path="/login" element={<Login />} />
+          <Route path="/dashboard" element={<p>Dashboard page</p>} />
+        </Routes>
       </AuthProvider>
     </MemoryRouter>
   );
 }
 
-afterEach(() => {
-  // Clean up hash after each test
-  window.location.hash = '';
-});
+async function requestCode(email = AGENT_EMAIL) {
+  await userEvent.type(await screen.findByLabelText(/email address/i), email);
+  await userEvent.click(screen.getByRole('button', { name: /email me a code/i }));
+}
 
-describe('Login — renders', () => {
-  it('renders the email input, password input and Sign In button', async () => {
+async function enterCode(code: string) {
+  await userEvent.type(await screen.findByLabelText(/sign-in code/i), code);
+  await userEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
+}
+
+const loginAnswers = (status: number, message = 'x') =>
+  server.use(http.post('/api/auth/login', () => HttpResponse.json({ message }, { status })));
+const verifyAnswers = (status: number, message = 'x') =>
+  server.use(http.post('/api/auth/login/verify', () => HttpResponse.json({ message }, { status })));
+
+describe('Login — email step', () => {
+  it('asks for an email and no password', async () => {
     renderLogin();
-    await waitFor(() => {
-      expect(screen.getByLabelText(/email address/i)).toBeInTheDocument();
-    });
-    expect(screen.getByLabelText(/password/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /sign in/i })).toBeInTheDocument();
+    expect(await screen.findByLabelText(/email address/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /forgot/i })).not.toBeInTheDocument();
   });
 
-  it('shows "Version 2.0" label', async () => {
+  it('shows the version and the register and support links', async () => {
     renderLogin();
-    await waitFor(() => {
-      expect(screen.getByText('Version 2.0')).toBeInTheDocument();
-    });
+    expect(await screen.findByText('Version 3.0')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /register as a new agent/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /contact support/i })).toBeInTheDocument();
   });
 
-  it('has a Forgot Password link', async () => {
+  it('shows a connection error when the network fails', async () => {
+    server.use(http.post('/api/auth/login', () => HttpResponse.error()));
     renderLogin();
-    await waitFor(() => {
-      expect(screen.getByRole('link', { name: /forgot password/i })).toBeInTheDocument();
-    });
+    await requestCode();
+    expect(await screen.findByText('Connection Error')).toBeInTheDocument();
   });
 
-  it('has a Register as a new Agent link', async () => {
+  it('says there were too many attempts on 429', async () => {
+    loginAnswers(429);
     renderLogin();
-    await waitFor(() => {
-      expect(screen.getByRole('link', { name: /register as a new agent/i })).toBeInTheDocument();
-    });
+    await requestCode();
+    expect(await screen.findByText(/too many sign-in attempts/i)).toBeInTheDocument();
   });
 
-  it('has a Contact Support link', async () => {
+  it('clears the error when the user edits the email', async () => {
+    loginAnswers(400);
     renderLogin();
-    await waitFor(() => {
-      expect(screen.getByRole('link', { name: /contact support/i })).toBeInTheDocument();
-    });
-  });
-});
-
-describe('Login — failed login error', () => {
-  it('shows "Sign In Failed" error banner on bad credentials', async () => {
-    server.use(
-      http.post('/api/auth/login', () =>
-        HttpResponse.json({ message: 'Invalid credentials' }, { status: 400 })
-      )
-    );
-    renderLogin();
-    await waitFor(() => expect(screen.getByLabelText(/email address/i)).toBeInTheDocument());
-
-    await userEvent.type(screen.getByLabelText(/email address/i), 'bad@email.com');
-    await userEvent.type(screen.getByLabelText(/password/i), 'wrongpassword');
-    await userEvent.click(screen.getByRole('button', { name: /sign in/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText('Sign In Failed')).toBeInTheDocument();
-    });
-  });
-
-  it('shows a "Forgot your password?" link inside the error banner', async () => {
-    server.use(
-      http.post('/api/auth/login', () =>
-        HttpResponse.json({ message: 'Invalid credentials' }, { status: 400 })
-      )
-    );
-    renderLogin();
-    await waitFor(() => expect(screen.getByLabelText(/email address/i)).toBeInTheDocument());
-    await userEvent.type(screen.getByLabelText(/email address/i), 'bad@email.com');
-    await userEvent.type(screen.getByLabelText(/password/i), 'wrongpassword');
-    await userEvent.click(screen.getByRole('button', { name: /sign in/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText('Sign In Failed')).toBeInTheDocument();
-    });
-    // Inline "Forgot your password?" link appears in the error banner
-    expect(screen.getByRole('link', { name: /forgot your password/i })).toBeInTheDocument();
-  });
-
-  it('shows a network error message on a network failure (no status)', async () => {
-    server.use(
-      // HttpResponse.error() simulates a network-level failure (no response from server).
-      // This is the MSW v2 way — throwing in a handler does not produce a network error.
-      http.post('/api/auth/login', () => HttpResponse.error())
-    );
-    renderLogin();
-    await waitFor(() => expect(screen.getByLabelText(/email address/i)).toBeInTheDocument());
-    await userEvent.type(screen.getByLabelText(/email address/i), 'user@example.com');
-    await userEvent.type(screen.getByLabelText(/password/i), 'password');
-    await userEvent.click(screen.getByRole('button', { name: /sign in/i }));
-
-    // apiClient wraps network errors as { status: 0, message: 'Unable to connect...' }
-    // The Login component shows an error banner (Sign In Failed or Connection Error)
-    await waitFor(() => {
-      expect(screen.getByText(/unable to connect/i)).toBeInTheDocument();
-    }, { timeout: 5000 });
-  });
-
-  it('shows rate-limit warning on 429', async () => {
-    server.use(
-      http.post('/api/auth/login', () =>
-        HttpResponse.json({ message: 'Too many requests' }, { status: 429 })
-      )
-    );
-    renderLogin();
-    await waitFor(() => expect(screen.getByLabelText(/email address/i)).toBeInTheDocument());
-    await userEvent.type(screen.getByLabelText(/email address/i), 'user@example.com');
-    await userEvent.type(screen.getByLabelText(/password/i), 'password');
-    await userEvent.click(screen.getByRole('button', { name: /sign in/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText(/too many sign-in attempts/i)).toBeInTheDocument();
-    }, { timeout: 5000 });
-  });
-
-  it('clears the error when the user types in the email field', async () => {
-    server.use(
-      http.post('/api/auth/login', () =>
-        HttpResponse.json({ message: 'Invalid credentials' }, { status: 400 })
-      )
-    );
-    renderLogin();
-    await waitFor(() => expect(screen.getByLabelText(/email address/i)).toBeInTheDocument());
-    await userEvent.type(screen.getByLabelText(/email address/i), 'bad@email.com');
-    await userEvent.type(screen.getByLabelText(/password/i), 'wrongpassword');
-    await userEvent.click(screen.getByRole('button', { name: /sign in/i }));
-
-    await waitFor(() => expect(screen.getByText('Sign In Failed')).toBeInTheDocument());
-
-    // Typing into the email field should clear the error
+    await requestCode();
+    await screen.findByText('Sign In Failed');
     await userEvent.type(screen.getByLabelText(/email address/i), 'x');
-    expect(screen.queryByText('Sign In Failed')).toBeNull();
+    expect(screen.queryByText('Sign In Failed')).not.toBeInTheDocument();
+  });
+});
+
+describe('Login — code step', () => {
+  it('signs in with the emailed code, ignoring spaces pasted around it', async () => {
+    renderLogin();
+    await requestCode();
+    await enterCode(` ${TEST_LOGIN_CODE} `);
+    expect(await screen.findByText('Dashboard page')).toBeInTheDocument();
+  });
+
+  it('treats an unknown email like any other, without saying the account does not exist', async () => {
+    renderLogin();
+    await requestCode('nobody@example.com');
+    expect(await screen.findByLabelText(/sign-in code/i)).toBeInTheDocument();
+    expect(screen.queryByText(/no account/i)).not.toBeInTheDocument();
+  });
+
+  it('keeps the user on the code step after a wrong code', async () => {
+    renderLogin();
+    await requestCode();
+    await enterCode('nope');
+    expect(await screen.findByText(/wrong or has expired/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/sign-in code/i)).toBeInTheDocument();
+  });
+
+  it('pauses signing in and resending after five wrong codes', async () => {
+    renderLogin();
+    await requestCode();
+    for (let i = 0; i < 4; i++) {
+      await enterCode('no');
+      await screen.findByText(/wrong or has expired/i);
+    }
+    expect(screen.getByRole('button', { name: /send a new code/i })).toBeEnabled();
+
+    await enterCode('no');
+    expect(await screen.findByText(/too many wrong codes/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /send a new code/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^sign in$/i })).toBeDisabled();
+  });
+
+  it('tells a deactivated user their account is inactive', async () => {
+    verifyAnswers(403, 'Account is inactive');
+    renderLogin();
+    await requestCode();
+    await enterCode(TEST_LOGIN_CODE);
+    expect(await screen.findByText(/has been deactivated/i)).toBeInTheDocument();
+  });
+
+  it('sends a new code and verifies with the new session', async () => {
+    let sends = 0;
+    let verifiedWith: unknown;
+    server.use(
+      http.post('/api/auth/login', () => HttpResponse.json({ success: true, data: { session: `session-${++sends}` } })),
+      http.post('/api/auth/login/verify', async ({ request }) => {
+        verifiedWith = await request.json();
+        return HttpResponse.json({ message: 'x' }, { status: 400 });
+      }),
+    );
+    renderLogin();
+    await requestCode();
+    await userEvent.click(await screen.findByRole('button', { name: /send a new code/i }));
+    await screen.findByText(/a new code is on its way/i);
+    await enterCode('123');
+    await waitFor(() => expect(verifiedWith).toEqual({ email: AGENT_EMAIL, session: 'session-2', code: '123' }));
+  });
+
+  it('goes back to the email step with the address still filled in', async () => {
+    renderLogin();
+    await requestCode();
+    await userEvent.click(await screen.findByRole('button', { name: /use a different email/i }));
+    expect(await screen.findByLabelText(/email address/i)).toHaveValue(AGENT_EMAIL);
   });
 });

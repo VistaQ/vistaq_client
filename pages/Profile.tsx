@@ -3,19 +3,17 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { User, Group } from '../types';
 import { apiCall } from '../services/apiClient';
-import { UserCircle, Mail, IdCard, Users, Lock, Save, AlertCircle, CheckCircle, Target } from 'lucide-react';
+import { UserCircle, Mail, IdCard, Users, Save, AlertCircle, CheckCircle, Target } from 'lucide-react';
 import { UserRole } from '../types';
 
 const Profile: React.FC = () => {
-  const { currentUser, updateProfile, refreshCurrentUser, changePassword } = useAuth();
+  const { currentUser, updateProfile, refreshCurrentUser } = useAuth();
 
   const [groups, setGroups] = useState<Group[]>([]);
   const [salesTarget, setSalesTarget] = useState<string>('');   // FYCt target
   const [fycTarget, setFycTarget]     = useState<string>('');   // FYC target
 
   const [formData, setFormData] = useState<Partial<User>>({});
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   
   const [status, setStatus] = useState<{msg: string, type: 'success' | 'error'} | null>(null);
 
@@ -63,30 +61,6 @@ const Profile: React.FC = () => {
           setStatus({ msg: 'Profile updated successfully!', type: 'success' });
       } catch (err: any) {
           setStatus({ msg: err?.message || 'Failed to update profile.', type: 'error' });
-      }
-  };
-
-  const handlePasswordReset = async (e: React.FormEvent) => {
-      e.preventDefault();
-      setStatus(null);
-
-      if (newPassword !== confirmPassword) {
-          setStatus({ msg: 'Passwords do not match.', type: 'error' });
-          return;
-      }
-
-      if (newPassword.length < 6) {
-          setStatus({ msg: 'Password must be at least 6 characters.', type: 'error' });
-          return;
-      }
-
-      try {
-          await changePassword(newPassword);
-          setStatus({ msg: 'Password changed successfully!', type: 'success' });
-          setNewPassword('');
-          setConfirmPassword('');
-      } catch (err: any) {
-          setStatus({ msg: err?.message || 'Failed to change password.', type: 'error' });
       }
   };
 
@@ -140,15 +114,15 @@ const Profile: React.FC = () => {
            </div>
        )}
 
-       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-           {/* General Information */}
-           <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
-               <h3 className="text-lg font-bold text-gray-800 mb-6 flex items-center border-b pb-2">
-                   <UserCircle className="w-5 h-5 mr-2 text-blue-600" />
-                   Personal Information
-               </h3>
-               
-               <form onSubmit={handleUpdateProfile} className="space-y-4">
+       {/* General Information */}
+       <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+           <h3 className="text-lg font-bold text-gray-800 mb-6 flex items-center border-b pb-2">
+               <UserCircle className="w-5 h-5 mr-2 text-blue-600" />
+               Personal Information
+           </h3>
+           
+           <form onSubmit={handleUpdateProfile} className="space-y-4">
+               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                    <div>
                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Full Name</label>
                        <div className="relative">
@@ -173,6 +147,7 @@ const Profile: React.FC = () => {
                                className="block w-full pl-10 bg-gray-50 border-gray-300 text-gray-900 rounded-lg border p-2.5 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:border-blue-500"
                            />
                        </div>
+                       <p className="text-xs text-gray-400 mt-1">Your sign-in codes are sent to this address.</p>
                    </div>
 
                    <div>
@@ -202,56 +177,14 @@ const Profile: React.FC = () => {
                        </div>
                        <p className="text-xs text-gray-400 mt-1">Group assignment can only be changed by an administrator.</p>
                    </div>
+               </div>
 
-                   <div className="pt-2">
-                       <button type="submit" className="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 flex items-center shadow-sm font-medium">
-                           <Save className="w-4 h-4 mr-2" /> Save Changes
-                       </button>
-                   </div>
-               </form>
-           </div>
-
-           {/* Security Settings */}
-           <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 h-fit">
-               <h3 className="text-lg font-bold text-gray-800 mb-6 flex items-center border-b pb-2">
-                   <Lock className="w-5 h-5 mr-2 text-indigo-600" />
-                   Security Settings
-               </h3>
-
-               <form onSubmit={handlePasswordReset} className="space-y-4">
-                   <div>
-                       <label className="block text-xs font-bold text-gray-500 uppercase mb-1">New Password</label>
-                       <input 
-                           type="password"
-                           value={newPassword}
-                           onChange={e => setNewPassword(e.target.value)}
-                           className="block w-full bg-gray-50 border-gray-300 text-gray-900 rounded-lg border p-2.5 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:border-blue-500"
-                           placeholder="••••••••"
-                       />
-                   </div>
-
-                   <div>
-                       <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Confirm New Password</label>
-                       <input 
-                           type="password"
-                           value={confirmPassword}
-                           onChange={e => setConfirmPassword(e.target.value)}
-                           className="block w-full bg-gray-50 border-gray-300 text-gray-900 rounded-lg border p-2.5 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:border-blue-500"
-                           placeholder="••••••••"
-                       />
-                   </div>
-
-                   <div className="pt-2">
-                       <button 
-                         type="submit" 
-                         disabled={!newPassword}
-                         className="bg-indigo-600 text-white px-6 py-2 rounded-lg hover:bg-indigo-700 flex items-center shadow-sm font-medium disabled:opacity-50"
-                       >
-                           Reset Password
-                       </button>
-                   </div>
-               </form>
-           </div>
+               <div className="pt-2">
+                   <button type="submit" className="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 flex items-center shadow-sm font-medium">
+                       <Save className="w-4 h-4 mr-2" /> Save Changes
+                   </button>
+               </div>
+           </form>
        </div>
 
        {/* Sales Targets — Agent & Group Leader only */}

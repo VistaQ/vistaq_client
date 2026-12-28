@@ -2,7 +2,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { User, UserRole, Notification } from '../types';
-import { apiCall, getTenantSlug } from '../services/apiClient';
+import { apiCall } from '../services/apiClient';
 
 // Session idle thresholds
 const IDLE_WARN_MS   = 25 * 60 * 1000; // 25 min of inactivity → show warning
@@ -10,11 +10,13 @@ const IDLE_EXPIRE_MS = 30 * 60 * 1000; // 30 min of inactivity → force expire
 
 interface AuthContextType {
   currentUser: User | null;
-  login: (identifier: string, password?: string) => Promise<boolean>;
-  register: (name: string, email: string, password: string, groupId: string, agentCode: string, location: string) => Promise<boolean>;
-  resetPassword: (email: string) => Promise<boolean>;
+  /** Emails a one-time sign-in code and returns the session to send back with it. */
+  requestLoginCode: (email: string) => Promise<string>;
+  /** Exchanges the emailed code for an access token and signs the user in. */
+  verifyLoginCode: (email: string, session: string, code: string) => Promise<void>;
+  /** Creates the account. It does not sign in: the new user still needs a sign-in code. */
+  register: (name: string, email: string, groupId: string, agentCode: string, location: string) => Promise<void>;
   logout: () => Promise<void>;
-  changePassword: (newPassword: string) => Promise<void>;
   isAuthenticated: boolean;
   refreshCurrentUser: () => Promise<void>;
   updateProfile: (updates: Partial<User>) => Promise<void>;
@@ -190,43 +192,25 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
   }, []);
 
-  const login = async (identifier: string, password?: string): Promise<boolean> => {
-    if (!password) return false;
+  const requestLoginCode = async (email: string): Promise<string> => {
+    const response = await apiCall('/auth/login', { method: 'POST', data: { email } });
+    return response.data.session;
+  };
 
-    const response = await apiCall('/auth/login', {
-      method: 'POST',
-      data: { email: identifier, password },
-      headers: { 'X-Tenant-Slug': getTenantSlug() }
-    });
-    const { user: rawUser, token } = response.data;
-    localStorage.setItem('authToken', token);
+  const verifyLoginCode = async (email: string, session: string, code: string): Promise<void> => {
+    const response = await apiCall('/auth/login/verify', { method: 'POST', data: { email, session, code } });
+    const { user: rawUser, tokens } = response.data;
+    localStorage.setItem('authToken', tokens.accessToken);
     const user = normalizeUser(rawUser);
     localStorage.setItem('authUser', JSON.stringify(user));
     setCurrentUser(user);
-    return true;
   };
 
-  const register = async (name: string, email: string, password: string, groupId: string, agentCode: string, location: string): Promise<boolean> => {
-    const response = await apiCall('/auth/register', {
+  const register = async (name: string, email: string, groupId: string, agentCode: string, location: string): Promise<void> => {
+    await apiCall('/auth/register', {
       method: 'POST',
-      data: { email, password, fullName: name, agentCode, groupId, location },
-      headers: { 'X-Tenant-Slug': getTenantSlug() }
+      data: { email, fullName: name, agentCode, groupId, location },
     });
-    const { user: rawUser, token } = response.data;
-    if (token) {
-      localStorage.setItem('authToken', token);
-      const user = normalizeUser(rawUser);
-      localStorage.setItem('authUser', JSON.stringify(user));
-      setCurrentUser(user);
-    }
-    setTimeout(() => {
-      showNotification(
-        "Registration Successful",
-        `Welcome to VistaQ, ${name}! Your account has been successfully created. Please login with your Email Address (${email}).`,
-        'success'
-      );
-    }, 500);
-    return true;
   };
 
   const logout = async () => {
@@ -239,25 +223,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     localStorage.removeItem('authUser');
     setCurrentUser(null);
     navigate('/login', { replace: true });
-  };
-
-  const resetPassword = async (email: string): Promise<boolean> => {
-    try {
-      await apiCall('/auth/forgot-password', { method: 'POST', data: { email } });
-    } catch (err: any) {
-      if (err?.status === 400) throw err;
-    }
-    showNotification(
-      "Reset Email Sent",
-      "If an account with that email exists, a password reset link has been sent.",
-      'success'
-    );
-    return true;
-  };
-
-  const changePassword = async (newPassword: string) => {
-    if (!currentUser) return;
-    await apiCall('/users/me/password', { method: 'PATCH', data: { newPassword } });
   };
 
   const refreshCurrentUser = async () => {
@@ -352,11 +317,10 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   return (
     <AuthContext.Provider value={{
-      currentUser, login, register, logout, changePassword, isAuthenticated: !!currentUser,
+      currentUser, requestLoginCode, verifyLoginCode, register, logout, isAuthenticated: !!currentUser,
       refreshCurrentUser, updateProfile,
       addUser, updateUser, deleteUser, deactivateUser, reactivateUser,
       addGroup, updateGroup, deleteGroup,
-      resetPassword,
       notification, showNotification, closeNotification,
       sessionModalState, extendSession, sessionExpiredRedirect,
     }}>

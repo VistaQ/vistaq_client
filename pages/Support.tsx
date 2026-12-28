@@ -33,8 +33,8 @@ const ADMIN_FAQS = [
         answer: 'Go to Admin Rewards from the sidebar. From there you can set point values for each activity type (prospects, coaching, sales), and configure badge tier names, thresholds, and colours.',
     },
     {
-        question: 'How do I reset a user\'s password?',
-        answer: 'In the Admin Users panel, locate the user and click Edit. Use the Reset Password option to send them a password reset email. Users can also reset their own passwords from the Login screen.',
+        question: 'How do users sign in?',
+        answer: 'VistaQ has no passwords. On the Login screen, users enter their email address and then the one-time code we email them. If someone cannot sign in, check in the Admin Users panel that their email address is correct and their account is active.',
     },
     {
         question: 'How do I view system-wide reports?',
@@ -165,8 +165,8 @@ const AGENT_FAQS = [
         answer: 'Groups are assigned by your administrator. If you need to change groups, contact your Admin — group changes cannot be made from within the app.',
     },
     {
-        question: 'How do I reset my password?',
-        answer: 'On the Login screen, click the "Forgot Password?" link and enter your registered email. You will receive a reset link. Check your spam folder if the email does not arrive within a few minutes.',
+        question: 'How do I sign in?',
+        answer: 'Enter your registered email on the Login screen and we will email you a one-time code. Type the code in to sign in. There is no password to remember. If the code does not arrive within a few minutes, check your spam folder, then select "Send a new code". Only the newest code works.',
     },
     {
         question: 'I\'m experiencing a technical issue — what should I do?',
@@ -185,7 +185,7 @@ const getFaqsForRole = (role?: string): { question: string; answer: string }[] =
 };
 
 const PROBLEM_TYPES = [
-    'Login / Password Issue',
+    'Sign-in Issue',
     'Account Setup or Registration',
     'Agent Code or Group Query',
     'Data / Records Error',

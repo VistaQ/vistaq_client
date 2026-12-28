@@ -3,6 +3,9 @@ import td from '../fixtures/testData.json';
 
 const BASE = '/api';
 
+/** The one-time code the mocked sign-in accepts. */
+export const TEST_LOGIN_CODE = 'code-ok';
+
 // Flatten users into an array with snake_case field names matching the API contract
 const allUsers = Object.values(td.users).map((u: any) => ({
   id: u.id,
@@ -92,20 +95,26 @@ export const handlers = [
     return HttpResponse.json({ data: user });
   }),
 
-  http.post(`${BASE}/auth/login`, async ({ request }) => {
+  // Like the API, an unknown email also gets a session, so the client can't tell it apart.
+  http.post(`${BASE}/auth/login`, () => HttpResponse.json({ success: true, data: { session: 'test-session' } })),
+
+  http.post(`${BASE}/auth/login/verify`, async ({ request }) => {
     const body = await request.json() as any;
     const user = allUsers.find(u => u.email === body.email);
-    if (!user) return HttpResponse.json({ message: 'Invalid credentials' }, { status: 401 });
-    return HttpResponse.json({ data: { user, token: 'test-token' } });
+    if (!user || body.session !== 'test-session' || body.code !== TEST_LOGIN_CODE) {
+      return HttpResponse.json({ message: 'Invalid credentials' }, { status: 400 });
+    }
+    return HttpResponse.json({
+      success: true,
+      data: { user, tokens: { accessToken: 'test-token', refreshToken: 'test-refresh', idToken: null, expiresIn: 43200 } },
+    });
   }),
 
   http.post(`${BASE}/auth/register`, async ({ request }) => {
     const body = await request.json() as any;
     const user = { id: 'new-user-id', name: body.fullName, email: body.email, role: 'agent', agent_code: body.agentCode, group_id: body.groupId, managed_group_ids: [] };
-    return HttpResponse.json({ data: { user, token: 'test-token' } });
+    return HttpResponse.json({ success: true, data: { user } }, { status: 201 });
   }),
-
-  http.post(`${BASE}/auth/forgot-password`, () => HttpResponse.json({ success: true })),
 
   http.post(`${BASE}/auth/logout`, () => HttpResponse.json({})),
 
@@ -127,8 +136,6 @@ export const handlers = [
   }),
 
   http.delete(`${BASE}/users/:id`, () => new HttpResponse(null, { status: 204 })),
-
-  http.patch(`${BASE}/users/me/password`, () => HttpResponse.json({ success: true })),
 
   // ─── Public groups (unauthenticated, for signup) ───
   http.get(`${BASE}/public/groups`, () =>
@@ -248,11 +255,6 @@ export const handlers = [
     })
   ),
   http.put(`${BASE}/point-configs/:activity`, () =>
-    HttpResponse.json({ success: true })
-  ),
-
-  // ─── Auth — reset password ───
-  http.post(`${BASE}/auth/reset-password`, () =>
     HttpResponse.json({ success: true })
   ),
 

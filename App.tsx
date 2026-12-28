@@ -29,8 +29,6 @@ const Profile = React.lazy(() => import('./pages/Profile'));
 const Login = React.lazy(() => import('./pages/Login'));
 const Signup = React.lazy(() => import('./pages/Signup'));
 const PrivacyPolicy = React.lazy(() => import('./pages/PrivacyPolicy'));
-const ForgotPasswordPage = React.lazy(() => import('./pages/ForgotPasswordPage'));
-const ResetPasswordPage = React.lazy(() => import('./pages/ResetPasswordPage'));
 const Support = React.lazy(() => import('./pages/Support'));
 const Tutorials = React.lazy(() => import('./pages/Tutorials'));
 const Coaching = React.lazy(() => import('./pages/Coaching'));
@@ -67,8 +65,6 @@ const App: React.FC = () => {
             {/* Public routes */}
             <Route path="/login" element={<Login />} />
             <Route path="/signup" element={<Signup />} />
-            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-            <Route path="/reset-password" element={<ResetPasswordPage />} />
             <Route path="/support" element={<SupportRoute />} />
             <Route path="/privacy-policy" element={<PrivacyPolicy />} />
             <Route path="/event/:eventId" element={<EventPublicPage />} />

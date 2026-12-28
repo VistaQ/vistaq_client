@@ -5,6 +5,7 @@ import { loginAs } from '../mocks/auth';
 import { AuthProvider, useAuth } from '../../context/AuthContext';
 import { server } from '../mocks/server';
 import { http, HttpResponse } from 'msw';
+import { TEST_LOGIN_CODE } from '../mocks/handlers';
 import td from '../fixtures/testData.json';
 
 /** Helper component that exposes auth state for assertions */
@@ -64,69 +65,33 @@ describe('AuthContext', () => {
     expect(localStorage.getItem('authUser')).toBeNull();
   });
 
-  it('login() sets currentUser on success', async () => {
+  it('signs in with an emailed code and stores only the access token', async () => {
     const adminEmail = td.users.admin.email;
-
     const { getAuth } = renderAuth();
-
-    // Initially no user
     expect(getAuth().currentUser).toBeNull();
 
-    let result: boolean | undefined;
     await act(async () => {
-      result = await getAuth().login(adminEmail, 'password');
+      const session = await getAuth().requestLoginCode(adminEmail);
+      expect(getAuth().isAuthenticated).toBe(false);
+      await getAuth().verifyLoginCode(adminEmail, session, TEST_LOGIN_CODE);
     });
 
-    expect(result).toBe(true);
-    await waitFor(() => {
-      expect(getAuth().currentUser).not.toBeNull();
-      expect(getAuth().isAuthenticated).toBe(true);
-    });
-
-    // Token was stored (value comes from MSW handler)
-    expect(localStorage.getItem('authToken')).not.toBeNull();
+    expect(getAuth().currentUser!.id).toBe(td.users.admin.id);
+    expect(getAuth().isAuthenticated).toBe(true);
+    expect(localStorage.getItem('authToken')).toBe('test-token');
   });
 
-  it('login() throws for invalid credentials (does not swallow errors)', async () => {
-    // login() propagates API errors so the Login page can display specific messages.
-    // Override login handler to return 400 (not 401 — avoids the apiClient redirect).
-    server.use(
-      http.post('/api/auth/login', async ({ request }) => {
-        const body = await request.json() as any;
-        const allUsers = Object.values(td.users);
-        const found = allUsers.find((u: any) => u.email === body.email);
-        if (!found) {
-          return HttpResponse.json({ message: 'Invalid credentials' }, { status: 400 });
-        }
-        return HttpResponse.json({ data: { user: found, token: 'test-token' } });
-      })
-    );
-
+  it('verifyLoginCode() throws on a wrong code and leaves the user signed out', async () => {
+    const adminEmail = td.users.admin.email;
     const { getAuth } = renderAuth();
 
-    let threw = false;
     await act(async () => {
-      try {
-        await getAuth().login('nonexistent@example.com', 'password');
-      } catch {
-        threw = true;
-      }
+      const session = await getAuth().requestLoginCode(adminEmail);
+      await expect(getAuth().verifyLoginCode(adminEmail, session, 'wrong')).rejects.toMatchObject({ status: 400 });
     });
 
-    expect(threw).toBe(true);
     expect(getAuth().currentUser).toBeNull();
-    expect(getAuth().isAuthenticated).toBe(false);
-  });
-
-  it('login() returns false when password is not provided', async () => {
-    const { getAuth } = renderAuth();
-
-    let result: boolean | undefined;
-    await act(async () => {
-      result = await getAuth().login('admin@demo-agency.com');
-    });
-
-    expect(result).toBe(false);
+    expect(localStorage.getItem('authToken')).toBeNull();
   });
 
   it('logout() clears localStorage and currentUser', async () => {
