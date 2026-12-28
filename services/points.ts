@@ -82,17 +82,15 @@ export function computeUserPoints(
 
   // --- Coaching points (joined attendance) ---
   for (const session of coachingSessions) {
-    const record = session.attendance.find(
-      a => a.agent_id === userId && a.status === 'joined'
-    );
-    if (!record) continue;
+    // The list carries only the signed-in user's own status, which is who these points are for.
+    if (session.my_attendance !== 'joined') continue;
 
     const configKey = COACHING_TYPE_TO_CONFIG_KEY[session.coaching_type];
     if (!configKey) continue;
 
     breakdown.push({
       id: `${session.id}_coaching`,
-      date: record.joined_at || session.start_date,
+      date: session.start_date,
       category: 'coaching',
       action: COACHING_TYPE_LABELS[session.coaching_type],
       subject: session.title,

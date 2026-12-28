@@ -113,7 +113,10 @@ export type ProspectProduct = {
 };
 
 // Coaching & Attendance Types (source of truth: openapi.yaml → types.generated.ts)
-export type CoachingSession = components['schemas']['CoachingSessionObject'];
+/** List item: attendance counts plus the caller's own status, no attendance records. */
+export type CoachingSession = components['schemas']['CoachingSessionListItemObject'];
+/** Single session with its attendance records, from GET /coaching-sessions/{sessionId}. */
+export type CoachingSessionDetail = components['schemas']['CoachingSessionDetailObject'];
 export type CoachingAttendance = components['schemas']['AttendanceRecordObject'];
 export type CoachingType = components['schemas']['CoachingTypeEnum'];
 export type TrainingMode = components['schemas']['TrainingModeEnum'];

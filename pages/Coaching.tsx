@@ -10,7 +10,7 @@ import {
     LayoutList, LayoutGrid, ChevronDown, X,
 } from 'lucide-react';
 import CreateCoachingModal from '../components/CreateCoachingModal';
-import { CoachingSession, PointConfig } from '../types';
+import { CoachingSession, CoachingSessionDetail, CoachingAttendance, PointConfig } from '../types';
 import { DEFAULT_POINT_CONFIG } from '../services/points';
 
 // ─── Timing helpers (±2 hour window) ─────────────────────────────────────────
@@ -101,8 +101,24 @@ const AttendanceModal: React.FC<{
     formatDate: (s: string) => string;
     formatDateTime: (s: string) => string;
 }> = ({ session, onClose, formatDate, formatDateTime }) => {
-    const attended    = session.attendance.filter(a => a.status === 'joined');
-    const notAttended = session.attendance.filter(a => a.status !== 'joined');
+    // The session list has no attendance records, only counts, so load them when the modal opens.
+    const [attendance, setAttendance] = useState<CoachingAttendance[] | null>(null);
+    const [loadError, setLoadError]   = useState(false);
+    const [attempt, setAttempt]       = useState(0);
+
+    useEffect(() => {
+        let ignore = false;
+        setLoadError(false);
+        apiCall<{ data: CoachingSessionDetail }>(`/coaching-sessions/${session.id}`)
+            .then(res => { if (!ignore) setAttendance(res.data.attendance); })
+            .catch(() => { if (!ignore) setLoadError(true); });
+        return () => { ignore = true; };
+    }, [session.id, attempt]);
+
+    const attended    = (attendance ?? []).filter(a => a.status === 'joined');
+    const notAttended = (attendance ?? []).filter(a => a.status !== 'joined');
+    const joinedCount = attendance ? attended.length : session.attendance_joined;
+    const totalCount  = attendance ? attendance.length : session.attendance_total;
 
     useEffect(() => {
         const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -123,7 +139,7 @@ const AttendanceModal: React.FC<{
                             –{session.end_date ? new Date(session.end_date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) : ''}
                         </p>
                         <p className="text-xs font-semibold text-gray-500 mt-1.5">
-                            {attended.length} of {session.attendance.length} attended
+                            {joinedCount} of {totalCount} attended
                         </p>
                     </div>
                     <button onClick={onClose} className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors flex-shrink-0">
@@ -132,7 +148,16 @@ const AttendanceModal: React.FC<{
                 </div>
 
                 <div className="overflow-y-auto flex-1 divide-y divide-gray-100">
-                    {session.attendance.length === 0 ? (
+                    {loadError ? (
+                        <div className="p-10 text-center text-sm">
+                            <p className="text-red-700">Could not load the attendance list.</p>
+                            <button onClick={() => setAttempt(n => n + 1)} className="mt-2 text-blue-600 font-medium hover:underline">Try again</button>
+                        </div>
+                    ) : attendance === null ? (
+                        <div className="p-10 flex items-center justify-center text-gray-400 text-sm">
+                            <Loader2 className="w-5 h-5 animate-spin mr-2" /> Loading attendance…
+                        </div>
+                    ) : attendance.length === 0 ? (
                         <div className="p-10 text-center text-gray-400 text-sm">No agents assigned to this session.</div>
                     ) : (
                         <>
@@ -236,9 +261,12 @@ const Coaching: React.FC = () => {
     const processedEndedSessions = useRef<Set<string>>(new Set());
     useEffect(() => {
         coachingSessions.forEach(session => {
+            // Only the session's managers may mark it (the API answers 403 to anyone else), and
+            // when everyone joined there is no one to mark.
+            if (!canManageSession(session.created_by) || session.attendance_joined >= session.attendance_total) return;
             if (isSessionEnded(session) && session.status !== 'cancelled' && !processedEndedSessions.current.has(session.id)) {
                 processedEndedSessions.current.add(session.id);
-                markNonAttendees(session.id);
+                markNonAttendees(session.id).catch(e => console.error('[Coaching] markNonAttendees:', e));
             }
         });
     }, [coachingSessions]);
@@ -301,8 +329,7 @@ const Coaching: React.FC = () => {
         const isParticipant = currentUser.role === UserRole.AGENT || currentUser.role === UserRole.GROUP_LEADER;
         if (!isParticipant || session.status === 'cancelled') return null;
 
-        const myAttendance = session.attendance.find(a => a.agent_id === currentUser.id);
-        const hasJoined    = myAttendance?.status === 'joined';
+        const hasJoined    = session.my_attendance === 'joined';
 
         const windowStart  = getJoinWindowStart(session);
         const windowEnd    = getJoinWindowEnd(session);
@@ -510,8 +537,7 @@ const Coaching: React.FC = () => {
                             const displayStatus = getDisplayStatus(session);
                             const isCancelled   = session.status === 'cancelled';
                             const isParticipant = currentUser.role === UserRole.AGENT || currentUser.role === UserRole.GROUP_LEADER;
-                            const myAttendance  = session.attendance.find(a => a.agent_id === currentUser.id);
-                            const hasJoined     = isParticipant && myAttendance?.status === 'joined';
+                            const hasJoined     = isParticipant && session.my_attendance === 'joined';
                             const windowStart   = getJoinWindowStart(session);
                             const windowEnd     = getJoinWindowEnd(session);
                             const joinOpen      = now >= windowStart && now < windowEnd;
@@ -631,10 +657,9 @@ const Coaching: React.FC = () => {
                         const isCancelled   = session.status === 'cancelled';
                         const displayStatus = getDisplayStatus(session);
                         const isParticipant = currentUser.role === UserRole.AGENT || currentUser.role === UserRole.GROUP_LEADER;
-                        const myAttendance  = session.attendance.find(a => a.agent_id === currentUser.id);
-                        const hasJoined     = isParticipant && myAttendance?.status === 'joined';
+                        const hasJoined     = isParticipant && session.my_attendance === 'joined';
                         const sessionEnded  = now >= getJoinWindowEnd(session);
-                        const didNotAttend  = isParticipant && (myAttendance?.status === 'did_not_attend' || (sessionEnded && !hasJoined));
+                        const didNotAttend  = isParticipant && (session.my_attendance === 'did_not_attend' || (sessionEnded && !hasJoined));
 
                         let cardBorder = 'border-gray-200 bg-white hover:border-indigo-200 hover:shadow-sm';
                         if (isCancelled)   cardBorder = 'border-red-200 bg-red-50 opacity-80';
