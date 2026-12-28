@@ -146,6 +146,12 @@ export type SalesReport = components['schemas']['SalesReport'];
 /** Audit row for a past upload batch. See GET /api/sales-reports/uploads. */
 export type UploadAuditEntry = components['schemas']['UploadAuditEntry'];
 
+/** A report upload and its processing state. See GET /api/reports/jobs/{reference}. */
+export type ReportJob = components['schemas']['ReportJobObject'];
+
+/** What a completed job imported. */
+export type ReportJobResult = components['schemas']['UploadReportResult'];
+
 export const MDRT_TARGET = 400_000; // RM — fixed for all agents
 export const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 

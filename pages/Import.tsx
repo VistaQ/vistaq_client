@@ -1,11 +1,12 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
-import { Prospect, ProspectStage, UploadAuditEntry, UserRole, AgentCode } from '../types';
+import { Prospect, ProspectStage, ReportJobResult, UploadAuditEntry, UserRole, AgentCode } from '../types';
 import { Upload, FileText, CheckCircle, AlertCircle, FileSpreadsheet, Loader2, Clock, User, BarChart2, ChevronDown, IdCard } from 'lucide-react';
 import { parseCSV } from '../utils/exportUtils';
 import { apiCall } from '../services/apiClient';
 import { createAgentCodes } from '../services/agentCodes';
+import { uploadReport, waitForReportJob } from '../services/reportJobs';
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -120,8 +121,9 @@ const Import: React.FC = () => {
   const [etlYear, setEtlYear] = useState(currentYear);
   const [etlMonth, setEtlMonth] = useState(prevMonth);
   const [etlFile, setEtlFile] = useState<File | null>(null);
-  const [etlUploading, setEtlUploading] = useState(false);
-  const [etlResult, setEtlResult] = useState<{ imported: number; skipped: number; errors: { source_row?: number; agent_code: string; issue: string; action?: string }[] } | null>(null);
+  const [etlStage, setEtlStage] = useState<'uploading' | 'processing' | null>(null);
+  const [etlResult, setEtlResult] = useState<ReportJobResult | null>(null);
+  const [etlStillRunning, setEtlStillRunning] = useState(false);
   const [etlError, setEtlError] = useState<string | null>(null);
   const [uploadHistory, setUploadHistory] = useState<UploadAuditEntry[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -142,39 +144,36 @@ const Import: React.FC = () => {
     if (activeTab === 'sales-report' && isAdmin) fetchHistory();
   }, [activeTab, etlYear]);
 
+  // Stops the status polling when the page closes.
+  const etlAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => etlAbortRef.current?.abort(), []);
+
   const handleEtlUpload = async () => {
     if (!etlFile) return;
-    setEtlUploading(true);
+    const abort = new AbortController();
+    etlAbortRef.current = abort;
+    setEtlStage('uploading');
     setEtlResult(null);
+    setEtlStillRunning(false);
     setEtlError(null);
     try {
-      const formData = new FormData();
-      formData.append('file', etlFile);
-      formData.append('year', String(etlYear));
-      formData.append('month', String(etlMonth));
+      const reference = await uploadReport(etlFile, etlYear, etlMonth);
+      if (abort.signal.aborted) return;
+      setEtlStage('processing');
+      const job = await waitForReportJob(reference, abort.signal);
+      if (abort.signal.aborted) return;
 
-      const token = localStorage.getItem('authToken');
-      const tenantSlug = (window as any).__tenantSlug ?? '';
-      const apiBase = import.meta.env.VITE_API_URL || '';
-      const res = await fetch(`${apiBase}/etl/upload`, {
-        method: 'POST',
-        headers: {
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          ...(tenantSlug ? { 'X-Tenant-Slug': tenantSlug } : {}),
-        },
-        body: formData,
-      });
-      if (!res.ok) throw new Error(`Upload failed: ${res.status}`);
-      const data = await res.json();
-      setEtlResult(data.data ?? data);
+      if (job?.status === 'failed') throw new Error(job.error_message || 'The file could not be processed. Please try again.');
+      if (job) setEtlResult(job.result ?? null);
+      else setEtlStillRunning(true);
       setEtlFile(null);
       if (etlFileRef.current) etlFileRef.current.value = '';
       await fetchHistory();
       await refetchSalesReports(etlYear);
     } catch (err: any) {
-      setEtlError(err?.message ?? 'Upload failed. Please try again.');
+      if (!abort.signal.aborted) setEtlError(err?.message ?? 'Upload failed. Please try again.');
     } finally {
-      setEtlUploading(false);
+      if (!abort.signal.aborted) setEtlStage(null);
     }
   };
 
@@ -320,7 +319,7 @@ const Import: React.FC = () => {
                 <input
                   ref={etlFileRef}
                   type="file"
-                  accept=".xlsx,.xls"
+                  accept=".xlsx"
                   onChange={e => setEtlFile(e.target.files?.[0] ?? null)}
                   className="w-full text-sm text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-600 hover:file:bg-blue-100 cursor-pointer"
                 />
@@ -337,11 +336,11 @@ const Import: React.FC = () => {
 
             <button
               onClick={handleEtlUpload}
-              disabled={!etlFile || etlUploading}
+              disabled={!etlFile || etlStage !== null}
               className="flex items-center gap-2 px-5 py-2.5 bg-blue-600 text-white text-sm font-bold rounded-xl hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-sm"
             >
-              {etlUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-              {etlUploading ? 'Processing…' : 'Upload & Process'}
+              {etlStage ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+              {etlStage === 'uploading' ? 'Uploading…' : etlStage === 'processing' ? 'Processing…' : 'Upload & Process'}
             </button>
 
             {/* Result */}
@@ -349,7 +348,7 @@ const Import: React.FC = () => {
               <div className="border border-green-200 bg-green-50 rounded-xl p-4 space-y-3">
                 <div className="flex items-center gap-2 text-green-700 font-semibold text-sm">
                   <CheckCircle className="w-5 h-5" />
-                  {etlResult.imported} rows imported · {etlResult.skipped} rows skipped
+                  {etlResult.processed} rows imported · {etlResult.skipped} rows skipped
                 </div>
                 {etlResult.errors?.length > 0 && (
                   <div className="mt-2 overflow-x-auto">
@@ -357,25 +356,28 @@ const Import: React.FC = () => {
                     <table className="w-full text-xs">
                       <thead>
                         <tr className="border-b border-gray-200">
-                          <th className="text-left py-1.5 px-2 text-gray-400 font-bold">Row</th>
                           <th className="text-left py-1.5 px-2 text-gray-400 font-bold">Agent Code</th>
-                          <th className="text-left py-1.5 px-2 text-gray-400 font-bold">Issue</th>
-                          <th className="text-left py-1.5 px-2 text-gray-400 font-bold">Action</th>
+                          <th className="text-left py-1.5 px-2 text-gray-400 font-bold">Reason</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100">
                         {etlResult.errors.map((err, i) => (
                           <tr key={i}>
-                            <td className="py-1.5 px-2 text-gray-600">{err.source_row ?? '—'}</td>
-                            <td className="py-1.5 px-2 font-mono text-gray-700">{err.agent_code}</td>
-                            <td className="py-1.5 px-2 text-red-600">{err.issue}</td>
-                            <td className="py-1.5 px-2 text-gray-500">{err.action ?? 'Skipped'}</td>
+                            <td className="py-1.5 px-2 font-mono text-gray-700">{err.agentCode}</td>
+                            <td className="py-1.5 px-2 text-red-600">{err.reason}</td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   </div>
                 )}
+              </div>
+            )}
+
+            {etlStillRunning && (
+              <div className="flex items-start gap-2 p-4 bg-blue-50 border border-blue-200 rounded-xl text-blue-700 text-sm">
+                <Clock className="w-5 h-5 flex-shrink-0 mt-0.5" />
+                <p>The file is uploaded and still being processed. It will appear in Upload History when it finishes.</p>
               </div>
             )}
 
