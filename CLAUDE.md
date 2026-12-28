@@ -29,7 +29,24 @@ npm run test -- tests/pages/Prospects.test.tsx
 
 **Deployment:** Vercel (Singapore). Branch workflow: `feat/*` → `staging` → `main` (production). Always create a feature branch; never commit directly to `staging`.
 
-**External API:** `stg-api.vistaq.co` — all calls go through `services/apiClient.ts`. The `apiCall()` wrapper handles JWT auth (`Authorization: Bearer <token>` from localStorage), multi-tenancy (`X-Tenant-Slug` header derived from subdomain or `VITE_TENANT_SLUG` env var), 401 redirect, and error normalisation.
+**External API:** `stg-apiv2.vistaq.co` (AWS) — all calls go through `services/apiClient.ts`. The `apiCall()` wrapper handles JWT auth (`Authorization: Bearer <token>` from localStorage), expired sessions (401), and error normalisation.
+
+---
+
+## Sign-in
+
+Users sign in with an emailed one-time code; there are no passwords. `pages/Login.tsx` runs both steps:
+
+1. `POST /auth/login` with `{ email }` emails the code and returns a `session`.
+2. `POST /auth/login/verify` with `{ email, session, code }` returns the user and `tokens.accessToken`.
+
+Registering returns no token, so `pages/Signup.tsx` requests a code and hands over to Login's code step.
+
+- **Unknown emails:** the API answers them like known ones, so on-screen text says "If {email} has a VistaQ account…" and leaves open whether a code was sent.
+- **Codes:** accept any length; the backend sets it.
+- **Progress:** the email and `session` live in the router's history state, so the code step survives a reload while the user is in their email app.
+- **Wrong codes:** after five, Login pauses for 30 seconds. Cognito locks the account for a few seconds at that point, and the API reports the lock as an ordinary wrong code.
+- **Session:** store only the access token. It lasts 12 hours and there is no refresh route. On a 401, `apiCall()` clears it and fires `vistaq:session-expired`, which opens the session-expired modal. `AuthContext` also signs out after 30 idle minutes.
 
 ---
 
@@ -37,7 +54,7 @@ npm run test -- tests/pages/Prospects.test.tsx
 
 Two global React Contexts, both defined at the root in `App.tsx`:
 
-- **`AuthContext`** (`context/AuthContext.tsx`) — current user, login/logout/register, user/group CRUD, global notification toast. Uses `useNavigate` internally, so every component tree wrapping `AuthProvider` must also be inside a Router.
+- **`AuthContext`** (`context/AuthContext.tsx`) — current user, sign-in/logout/register, user/group CRUD, global notification toast. Uses `useNavigate` internally, so every component tree wrapping `AuthProvider` must also be inside a Router.
 - **`DataContext`** (`context/DataContext.tsx`) — prospects, events, coaching sessions, dashboard stats, group stats, badge tiers, point config. Fetches on mount; the `getProspectsByScope(user)` helper enforces role-based data isolation on the frontend (mirrors backend RLS).
 
 Both contexts read/write `localStorage` for the auth token and cached user object. Session is restored on mount via `GET /auth/me`.
@@ -102,7 +119,7 @@ function renderWithProviders(ui: React.ReactElement) {
 
 | File | Purpose |
 |---|---|
-| `services/apiClient.ts` | All HTTP calls — JWT auth, tenant slug, error normalisation |
+| `services/apiClient.ts` | All HTTP calls — JWT auth, expired sessions, error normalisation |
 | `context/AuthContext.tsx` | Auth state + user/group mutations |
 | `context/DataContext.tsx` | All app data (prospects, events, coaching, stats) |
 | `types.ts` | All domain types — wraps `types.generated.ts` |
@@ -118,8 +135,7 @@ function renderWithProviders(ui: React.ReactElement) {
 
 `.env` (gitignored) — required for local dev:
 ```
-VITE_API_URL=https://stg-api.vistaq.co/api
-VITE_TENANT_SLUG=stg-app
+VITE_API_URL=https://stg-apiv2.vistaq.co/api
 VITE_EMAILJS_SERVICE_ID=...
 VITE_EMAILJS_PUBLIC_KEY=...
 VITE_EMAILJS_TEMPLATE_SUPPORT_ADMIN_ID=...
