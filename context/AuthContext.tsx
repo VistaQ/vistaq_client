@@ -250,14 +250,13 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       data: {
         name: userData.name,
         email: userData.email,
-        password: userData.password,
         role: userData.role || UserRole.AGENT,
         ...(userData.role === UserRole.AGENT && userData.agent_code ? { agentCode: userData.agent_code } : {}),
       }
     });
     showNotification(
       "User Created Successfully",
-      `Account has been created for ${userData.name}.\n\nLogin ID: Email: ${userData.email}\nPassword: ${userData.password}`,
+      `Account has been created for ${userData.name}.\n\nTo sign in, they enter ${userData.email} on the Login screen and use the code we email them.`,
       'success'
     );
   };

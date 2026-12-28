@@ -13,7 +13,6 @@ import {
   GraduationCap,
   X,
   IdCard,
-  Key,
   Globe
 } from 'lucide-react';
 
@@ -43,32 +42,6 @@ const ToggleSwitch: React.FC<{
   </button>
 );
 
-/** Generate a secure temporary password with guaranteed mixed-character entropy. */
-const generateTempPassword = (): string => {
-  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-  const lower = 'abcdefghjkmnpqrstuvwxyz';
-  const digits = '23456789';
-  const special = '@#$!';
-  const all = upper + lower + digits + special;
-  const arr = new Uint32Array(12);
-  crypto.getRandomValues(arr);
-  const required = [
-    upper[arr[0] % upper.length],
-    lower[arr[1] % lower.length],
-    digits[arr[2] % digits.length],
-    special[arr[3] % special.length],
-  ];
-  const rest = Array.from(arr.slice(4), n => all[n % all.length]);
-  const combined = [...required, ...rest];
-  const shuffleArr = new Uint32Array(combined.length);
-  crypto.getRandomValues(shuffleArr);
-  return combined
-    .map((v, i) => ({ v, sort: shuffleArr[i] }))
-    .sort((a, b) => a.sort - b.sort)
-    .map(x => x.v)
-    .join('');
-};
-
 const AdminUsers: React.FC = () => {
   const { currentUser, addUser, updateUser, deleteUser, deactivateUser, reactivateUser } = useAuth();
   if (!currentUser || currentUser.role !== UserRole.ADMIN) return null;
@@ -96,8 +69,8 @@ const AdminUsers: React.FC = () => {
   const [editingUser, setEditingUser] = useState<Partial<User> | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  // Local state for temporary password
-  const [tempPassword, setTempPassword] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const savedRole = users.find(u => u.id === editingUser?.id)?.role;
 
   const filteredUsers = users.filter(user => {
     const matchesSearch = user.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -119,18 +92,15 @@ const AdminUsers: React.FC = () => {
   };
 
   const handleOpenModal = (user?: User) => {
+    setSaveError('');
     if (user) {
       setEditingUser({ ...user });
-      setTempPassword(''); // Don't show password on edit usually
     } else {
       // New User Default
-      const randomPass = generateTempPassword();
-      setTempPassword(randomPass);
       setEditingUser({
         name: '',
         email: '',
         role: UserRole.AGENT,
-        password: '', 
         group_id: '',
         agent_code: '',
         managedGroupIds: []
@@ -142,10 +112,23 @@ const AdminUsers: React.FC = () => {
   const handleSaveUser = async () => {
     if (!editingUser || !editingUser.name || !editingUser.email) return;
 
-    if (editingUser.id) {
-      await updateUser(editingUser.id, editingUser);
-    } else {
-      await addUser({ ...editingUser, password: tempPassword });
+    setSaveError('');
+    if (!editingUser.id && editingUser.role === UserRole.AGENT && !editingUser.agent_code?.trim()) {
+      setSaveError('Enter an agent code. Every new agent needs an unused one.');
+      return;
+    }
+    try {
+      if (editingUser.id) {
+        // Send the role only when it changed: the API refuses "group_leader" here, so sending
+        // it back unchanged would block every edit to a group leader.
+        const { id, name, email, role } = editingUser;
+        await updateUser(id, { name, email, ...(role !== savedRole ? { role } : {}) });
+      } else {
+        await addUser(editingUser);
+      }
+    } catch (err: any) {
+      setSaveError(err?.message || 'Failed to save the user. Please try again.');
+      return;
     }
     setIsModalOpen(false);
     setEditingUser(null);
@@ -389,26 +372,12 @@ const AdminUsers: React.FC = () => {
                            onChange={e => setEditingUser({...editingUser, email: e.target.value})}
                            required
                         />
+                        {!editingUser.id && (
+                           <p className="text-xs text-gray-400 mt-1">Their sign-in codes are sent here. There's no password.</p>
+                        )}
                      </div>
                   </div>
                   
-                  {/* Password Field (Only relevant for New Users usually, or resetting) */}
-                  {!editingUser.id && (
-                      <div>
-                          <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Temporary Password</label>
-                          <div className="relative">
-                              <Key className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-4 h-4" />
-                              <input 
-                                 type="text" 
-                                 className="w-full pl-9 bg-gray-50 border border-gray-300 text-gray-900 p-2 rounded font-mono" 
-                                 value={tempPassword}
-                                 onChange={e => setTempPassword(e.target.value)}
-                              />
-                          </div>
-                          <p className="text-xs text-gray-400 mt-1">Credentials will be emailed to the user upon creation.</p>
-                      </div>
-                  )}
-
                   <div>
                      <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Role</label>
                      <select 
@@ -417,7 +386,10 @@ const AdminUsers: React.FC = () => {
                         onChange={e => setEditingUser({...editingUser, role: e.target.value as UserRole})}
                      >
                         <option value={UserRole.AGENT}>{getRoleLabel(UserRole.AGENT)}</option>
-                        <option value={UserRole.GROUP_LEADER}>{getRoleLabel(UserRole.GROUP_LEADER)}</option>
+                        {/* Only to show a current leader's role: Group Management makes new ones */}
+                        {savedRole === UserRole.GROUP_LEADER && (
+                           <option value={UserRole.GROUP_LEADER}>{getRoleLabel(UserRole.GROUP_LEADER)}</option>
+                        )}
                         <option value={UserRole.TRAINER}>{getRoleLabel(UserRole.TRAINER)}</option>
                         <option value={UserRole.MASTER_TRAINER}>{getRoleLabel(UserRole.MASTER_TRAINER)}</option>
                         <option value={UserRole.ADMIN}>{getRoleLabel(UserRole.ADMIN)}</option>
@@ -442,8 +414,12 @@ const AdminUsers: React.FC = () => {
                   )}
 
                   <div className="bg-blue-50 p-3 rounded-lg border border-blue-100 text-xs text-blue-700">
-                      <strong>Note:</strong> Group assignment, Trainer assignment, and Member management are now handled centrally in the <strong>Group Management</strong> page.
+                      <strong>Note:</strong> Group assignment, Trainer assignment, and Member management are now handled centrally in the <strong>Group Management</strong> page. To make someone a group leader, add them as an agent, then choose them as the leader there.
                   </div>
+
+                  {saveError && (
+                      <div role="alert" className="bg-red-50 text-red-700 p-3 rounded-lg border border-red-200 text-sm">{saveError}</div>
+                  )}
 
                   <div className="flex justify-end pt-4">
                      <button 

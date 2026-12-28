@@ -29,7 +29,6 @@ export type AgentStats = components['schemas']['AgentStats'];
 
 export type User = Omit<components['schemas']['UserObject'], 'role'> & {
   role: UserRole;         // keep enum compatibility across the codebase
-  password?: string;      // form-only, used for admin user creation
   managedGroupIds?: string[]; // derived from group_trainers junction table
 };
 
