@@ -94,6 +94,32 @@ describe('AuthContext', () => {
     expect(localStorage.getItem('authToken')).toBeNull();
   });
 
+  it('addGroup() puts the leader and members into the new group', async () => {
+    const calls: unknown[] = [];
+    server.use(
+      http.post('/api/groups', async ({ request }) => {
+        calls.push(['POST', await request.json()]);
+        return HttpResponse.json({ success: true, data: { id: 'g9' } }, { status: 201 });
+      }),
+      http.put('/api/groups/:id', async ({ request, params }) => {
+        calls.push(['PUT', params.id, await request.json()]);
+        return HttpResponse.json({ success: true, data: {} });
+      }),
+    );
+    loginAs('admin');
+    const { getAuth } = renderAuth();
+    await waitFor(() => expect(getAuth().isAuthenticated).toBe(true));
+
+    await act(() => getAuth().addGroup('Alpha', 'u1', [], ['u2', 'u1']));
+    await act(() => getAuth().addGroup('No Leader', '', [], []));
+
+    expect(calls).toEqual([
+      ['POST', { name: 'Alpha', leader_id: 'u1' }],
+      ['PUT', 'g9', { member_ids: ['u2', 'u1'] }],
+      ['POST', { name: 'No Leader' }],
+    ]);
+  });
+
   it('logout() clears localStorage and currentUser', async () => {
     loginAs('admin');
 

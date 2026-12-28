@@ -89,15 +89,24 @@ const AdminGroups: React.FC = () => {
         alert("Group Name is required.");
         return;
     }
+    if (editingGroup?.leader_id && !formLeaderId) {
+        alert("A group can't go back to having no leader. Choose another leader.");
+        return;
+    }
 
     const finalMemberIds = formLeaderId && !formMemberIds.includes(formLeaderId)
         ? [...formMemberIds, formLeaderId]
         : formMemberIds;
 
-    if (editingGroup && editingGroup.id) {
-        await updateGroup(editingGroup.id, formName, formLeaderId, formTrainerIds, finalMemberIds);
-    } else {
-        await addGroup(formName, formLeaderId, formTrainerIds, finalMemberIds);
+    try {
+        if (editingGroup && editingGroup.id) {
+            await updateGroup(editingGroup.id, formName, formLeaderId, formTrainerIds, finalMemberIds);
+        } else {
+            await addGroup(formName, formLeaderId, formTrainerIds, finalMemberIds);
+        }
+    } catch (err: any) {
+        alert(err?.message || 'Failed to save the group. Please try again.');
+        return;
     }
     setIsModalOpen(false);
     fetchData();

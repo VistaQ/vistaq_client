@@ -285,14 +285,23 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   // --- ADMIN: GROUPS ---
   const addGroup = async (name: string, leaderId: string | undefined, trainerIds: string[], memberIds: string[]) => {
-    await apiCall('/groups', {
+    const res = await apiCall('/groups', {
       method: 'POST',
       data: {
         name,
-        leader_id: leaderId,
+        leader_id: leaderId || undefined,
         trainer_ids: trainerIds.length > 0 ? trainerIds : undefined,
       }
     });
+    // Creating a group takes no members and doesn't put its leader in it, so add them after.
+    if (memberIds.length > 0) {
+      try {
+        await apiCall(`/groups/${res.data.id}`, { method: 'PUT', data: { member_ids: memberIds } });
+      } catch {
+        showNotification("Members Not Added", `Group "${name}" was created, but its leader and members could not be added to it. Edit the group and save it again.`, "error");
+        return;
+      }
+    }
     showNotification("Group Created", `Group "${name}" has been created.`, "success");
   };
 
@@ -301,7 +310,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       method: 'PUT',
       data: {
         name,
-        leader_id: leaderId,
+        leader_id: leaderId || undefined,
         trainer_ids: trainerIds.length > 0 ? trainerIds : undefined,
         member_ids: memberIds,
       }
