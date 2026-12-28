@@ -1,19 +1,5 @@
 export const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 
-/**
- * Derive the tenant slug from the subdomain (e.g. acme.vistaq.co → acme),
- * falling back to the VITE_TENANT_SLUG env var for local dev / staging.
- */
-export function getTenantSlug(): string {
-  const hostname = window.location.hostname;
-  const parts = hostname.split('.');
-  // subdomain exists when there are 3+ parts (e.g. acme.vistaq.co)
-  if (parts.length >= 3) {
-    return parts[0];
-  }
-  return import.meta.env.VITE_TENANT_SLUG || '';
-}
-
 /** The API's 403 message for a deactivated account, on any endpoint. */
 export const INACTIVE_ACCOUNT_MESSAGE = 'Account is inactive';
 
@@ -31,20 +17,18 @@ export interface ApiCallOptions {
 export const apiCall = async <T = any>(endpoint: string, options: ApiCallOptions = {}): Promise<T> => {
   const token = localStorage.getItem('authToken');
 
-  const slug = getTenantSlug();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    ...(slug ? { 'X-Tenant-Slug': slug } : {}),
     ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
     ...options.headers
   };
 
-  const config = { ...options, headers, cache: 'no-store' as RequestCache };
-
-  if (options.data) {
-    config.body = JSON.stringify(options.data);
-    delete config.data;
-  }
+  const config: RequestInit = {
+    method: options.method,
+    headers,
+    cache: 'no-store',
+    ...(options.data ? { body: JSON.stringify(options.data) } : {}),
+  };
 
   const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
   const url = `${API_BASE_URL}${cleanEndpoint}`;

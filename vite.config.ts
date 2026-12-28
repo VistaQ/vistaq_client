@@ -23,7 +23,6 @@ export default defineConfig(({ mode }) => {
       // Without this, the staging URL from .env is used and MSW misses all requests.
       env: {
         VITE_API_URL: "",
-        VITE_TENANT_SLUG: "test-tenant",
       },
     },
   };
