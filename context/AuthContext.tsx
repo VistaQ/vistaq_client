@@ -293,12 +293,12 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         trainer_ids: trainerIds.length > 0 ? trainerIds : undefined,
       }
     });
-    // Creating a group takes no members and doesn't put its leader in it, so add them after.
+    // Creating a group takes no members, so add them after.
     if (memberIds.length > 0) {
       try {
         await apiCall(`/groups/${res.data.id}`, { method: 'PUT', data: { member_ids: memberIds } });
       } catch {
-        showNotification("Members Not Added", `Group "${name}" was created, but its leader and members could not be added to it. Edit the group and save it again.`, "error");
+        showNotification("Members Not Added", `Group "${name}" was created, but its members could not be added to it. Edit the group and add them again.`, "error");
         return;
       }
     }
