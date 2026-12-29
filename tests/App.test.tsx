@@ -1,0 +1,42 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import App from '../App';
+import { APP_VERSION } from '../constants/tokens';
+import { loginAs } from './mocks/auth';
+
+type UserKey = Parameters<typeof loginAs>[0];
+
+function openApp(userKey: UserKey, path: string) {
+  const user = loginAs(userKey);
+  // Neither the news nor the daily briefing should cover the page.
+  localStorage.setItem(`whatsNew_v${APP_VERSION}_${user.id}`, '1');
+  sessionStorage.setItem(`welcomeShown_${user.id}`, '1');
+  render(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>);
+}
+
+describe('App', () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    // The menu sits open beside the page only on a wide screen, and jsdom has no matchMedia.
+    vi.stubGlobal('innerWidth', 1440);
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {},
+    }));
+  });
+
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it.each<[string, UserKey]>([
+    ['trainer', 'mdrt_stars_trainer'],
+    ['master trainer', 'masterTrainer1'],
+  ])('lets a %s open Prospects from the menu', async (_role, userKey) => {
+    openApp(userKey, '/tutorials');
+
+    const menu = await screen.findByRole('navigation', { name: 'Main' });
+    await userEvent.click(within(menu).getByRole('link', { name: 'Prospects' }));
+
+    expect(await screen.findByRole('heading', { level: 1, name: /prospects/i })).toBeInTheDocument();
+  });
+});

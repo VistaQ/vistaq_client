@@ -52,7 +52,7 @@ function sectionsFor(role: UserRole | undefined): NavSection[] {
     {
       items: [
         NAV.dashboard,
-        ...(hasOwnSales || isAdmin ? [NAV.prospects] : []),
+        NAV.prospects,
         NAV.calendar,
         NAV.coaching,
         NAV.leaderboard,
