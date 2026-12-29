@@ -155,6 +155,35 @@ describe('MyCalendar on Wednesday 10 June 2026 in Malaysia', () => {
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 
+  const openDetails = async (extra: object) => {
+    serveEvents(event('e1', 'Quarter close', '2026-06-18T09:00:00+08:00', '2026-06-18T10:30:00+08:00', extra));
+    loginAs('mdrt_stars_agent');
+    renderCalendar();
+    await userEvent.click(await screen.findByRole('button', { name: /^Thursday 18 June 2026, 1 item/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Quarter close' }));
+    return within(await screen.findByRole('dialog', { name: 'Quarter close' }));
+  };
+
+  it('copies the public link of a public event', async () => {
+    const user = userEvent.setup(); // provides a clipboard, which jsdom doesn't have
+    const details = await openDetails({ visibility: 'public' });
+
+    await user.click(details.getByRole('button', { name: 'Copy link' }));
+
+    expect(await details.findByText('Link copied')).toBeInTheDocument();
+    expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/event/e1`);
+  });
+
+  it.each([
+    ['a private event', { visibility: 'private' }],
+    ['a cancelled event', { visibility: 'public', status: 'cancelled' }],
+  ])('offers no link to %s, which the public page would not open', async (_event, extra) => {
+    const details = await openDetails(extra);
+
+    expect(details.getByRole('button', { name: 'Add to calendar' })).toBeInTheDocument();
+    expect(details.queryByRole('button', { name: 'Copy link' })).not.toBeInTheDocument();
+  });
+
   it('opens an early-morning event for editing on the day it takes place', async () => {
     serveEvents(event('e1', 'Early briefing', '2026-06-18T07:30:00+08:00', '2026-06-18T08:30:00+08:00'));
     loginAs('admin');

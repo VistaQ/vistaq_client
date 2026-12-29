@@ -195,6 +195,8 @@ const ItemDetails: React.FC<ItemDetailsProps> = ({ item, onEdit, onDelete, group
     const publicUrl = item.type === 'event'
         ? `${window.location.origin}/event/${evt?.id || item.id.replace('evt_', '')}`
         : window.location.href;
+    // The public page opens only public events that aren't cancelled.
+    const canCopyLink = !evt || (evt.visibility === 'public' && !item.cancelled);
     const copyLink = async () => {
         try {
             await navigator.clipboard.writeText(publicUrl);
@@ -260,10 +262,12 @@ const ItemDetails: React.FC<ItemDetailsProps> = ({ item, onEdit, onDelete, group
                             <DropdownMenuItem asChild><a href={outlookUrl} target="_blank" rel="noopener noreferrer">Outlook on the web</a></DropdownMenuItem>
                         </DropdownMenuContent>
                     </DropdownMenu>
-                    <Button variant="outline" size="sm" onClick={copyLink}>
-                        {copied ? <Check aria-hidden /> : <LinkIcon aria-hidden />}
-                        <span aria-live="polite">{copied ? 'Link copied' : 'Copy link'}</span>
-                    </Button>
+                    {canCopyLink && (
+                        <Button variant="outline" size="sm" onClick={copyLink}>
+                            {copied ? <Check aria-hidden /> : <LinkIcon aria-hidden />}
+                            <span aria-live="polite">{copied ? 'Link copied' : 'Copy link'}</span>
+                        </Button>
+                    )}
                 </div>
             </DialogBody>
 
