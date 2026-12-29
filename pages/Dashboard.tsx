@@ -3,9 +3,10 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, CalendarDays, ChevronRight, Layers } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
-import { DashboardStats, GroupStats, User, UserRole } from '../types';
+import { DashboardStats, GroupStats, MONTH_LABELS, SalesReport, User, UserRole } from '../types';
 import { apiCall } from '../services/apiClient';
 import { formatNumber, formatRM } from '../utils/format';
+import { findPendingMonths, monthlyTotals, pendingMonthsLabel, yearToDateLabel } from '../utils/salesMonths';
 import { buildSchedule, dayLabel, ScheduleItem } from '../utils/schedule';
 import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -15,6 +16,7 @@ import { PageHeader } from '@/components/app/PageHeader';
 import { Segmented } from '@/components/app/Segmented';
 import { StatStrip } from '@/components/app/StatStrip';
 import { EmptyState, LoadError } from '@/components/app/states';
+import { Series, TrendChart } from '@/components/app/TrendChart';
 
 type Period = 'mtd' | 'ytd';
 
@@ -22,9 +24,49 @@ const MAX_SCHEDULE_ITEMS = 6;
 const DEFAULT_TARGET = 400_000;
 const KIND_LABEL: Record<ScheduleItem['kind'], string> = { appointment: 'Appointment', coaching: 'Coaching', event: 'Event' };
 
+const ACE_SERIES: Series[] = [{ key: 'ace', label: 'ACE', color: 'var(--chart-1)' }];
+const ACE_SHOWN = new Set(['ace']);
+
 const PeriodSwitch: React.FC<{ value: Period; onChange: (p: Period) => void }> = ({ value, onChange }) => (
   <Segmented label="Period" value={value} onChange={onChange} options={[{ value: 'mtd', label: 'This month' }, { value: 'ytd', label: 'This year' }]} />
 );
+
+/** This year's ACE from the uploaded sales reports, whichever period is picked above. */
+const AceByMonth: React.FC<{ reports: SalesReport[]; source: string; loading: boolean; failed: boolean }> = ({ reports, source, loading, failed }) => {
+  const now = new Date();
+  const year = now.getFullYear();
+  const upTo = now.getMonth() + 1;
+  // Another year's reports stay in memory after someone looks at it on a report page.
+  const thisYear = failed ? [] : reports.filter(r => r.year === year);
+  const pending = findPendingMonths(thisYear, year, upTo);
+  const totals = monthlyTotals(thisYear, 'month_ace', upTo, pending);
+  const period = yearToDateLabel(year, upTo);
+  const missing = failed ? 'Sales figures are not available right now.' : `No sales data for ${year} yet.`;
+  const nothingToPlot = !loading && thisYear.length === 0;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle role="heading" aria-level={2}>ACE by month</CardTitle>
+        {!nothingToPlot && (
+          <CardDescription>
+            {source}, {period}{pending.length > 0 && `. No figures for ${pendingMonthsLabel(pending)} yet.`}
+          </CardDescription>
+        )}
+      </CardHeader>
+      <CardContent>
+        {nothingToPlot ? <p className="text-sm text-muted-foreground">{missing}</p> : (
+          <TrendChart
+            period={period}
+            data={totals.map((ace, idx) => ({ month: MONTH_LABELS[idx], ace }))}
+            series={ACE_SERIES} shown={ACE_SHOWN} format={formatRM} height="h-48"
+            emptyText={missing} loading={thisYear.length === 0}
+          />
+        )}
+      </CardContent>
+    </Card>
+  );
+};
 
 /** Prospects to closed sales, with the share that moved on at each step. All four come from the same source. */
 const Pipeline: React.FC<{ stats?: DashboardStats['ytd'] | DashboardStats['mtd']; loading: boolean }> = ({ stats, loading }) => {
@@ -222,6 +264,7 @@ const ManagementDashboard: React.FC = () => {
               { label: 'Agents', value: agents === undefined ? null : formatNumber(agents), hint: 'Including group leaders' },
             ]}
           />
+          <AceByMonth reports={salesReports} source="From sales reports" loading={isLoadingSalesReports} failed={salesReportsError} />
           <Pipeline stats={stats} loading={isLoadingDashboardStats && !dashboardStats} />
           <GroupRanking groups={groupStats} failed={groupStatsError} />
         </div>
@@ -312,7 +355,7 @@ const PersonalDashboard: React.FC = () => {
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
         {/* First on phones: between meetings, the next appointment matters most. */}
         <Schedule
-          className="lg:col-start-2 lg:row-span-3 lg:row-start-1"
+          className="lg:col-start-2 lg:row-span-4 lg:row-start-1"
           items={schedule}
           loading={isLoadingCoaching || isLoadingEvents || isLoadingProspects}
           failed={coachingError || eventsError || prospectsError}
@@ -327,6 +370,8 @@ const PersonalDashboard: React.FC = () => {
             { label: 'Average case (ACS)', value: salesKnown ? (noc ? formatRM((ace ?? 0) / noc) : '–') : null, hint: 'ACE divided by cases' },
           ]}
         />
+
+        <AceByMonth reports={mySalesReport ? [mySalesReport] : []} source="From your sales report" loading={isLoadingMySalesReport} failed={mySalesReportError} />
 
         <Card>
           <CardHeader>
