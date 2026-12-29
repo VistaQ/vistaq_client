@@ -24,21 +24,8 @@ interface CreateCoachingModalProps {
     users: User[];
 }
 
-// ─── Frontend session type (3 for management, peer circle for group leaders) ──
-type FrontendType = 'individual_coaching' | 'group_coaching' | 'seminar';
-
-const FRONTEND_TO_BACKEND: Record<FrontendType, CoachingType> = {
-    individual_coaching: 'individual_coaching',
-    group_coaching: 'group_coaching',
-    seminar: 'seminar',
-};
-
-const backendToFrontend = (type: CoachingType): FrontendType => {
-    if (type === 'peer_circles') return 'individual_coaching';
-    return type as FrontendType;
-};
-
-const SESSION_TYPE_OPTIONS: { value: FrontendType; label: string; description: string }[] = [
+/** Management chooses one of these. Group leaders only hold peer circles, which nobody else can create. */
+const SESSION_TYPE_OPTIONS: { value: CoachingType; label: string; description: string }[] = [
     { value: 'individual_coaching', label: 'Individual coaching', description: 'One-on-one or a small group of selected agents.' },
     { value: 'group_coaching', label: 'Group coaching', description: 'One or more full groups.' },
     { value: 'seminar', label: 'Seminar', description: 'For groups, agents or both.' },
@@ -68,9 +55,11 @@ const CreateCoachingModal: React.FC<CreateCoachingModalProps> = ({ onClose, onCl
     };
 
     // ── Session type state ────────────────────────────────────────────────────
-    const [sessionType, setSessionType] = useState<FrontendType>(
-        editSession ? backendToFrontend(editSession.coaching_type) : 'individual_coaching'
+    const [sessionType, setSessionType] = useState<CoachingType>(
+        isGroupLeader ? 'peer_circles' : editSession?.coaching_type ?? 'individual_coaching'
     );
+    // A peer circle has no type to choose, so it stays one whoever edits it.
+    const isPeerCircle = sessionType === 'peer_circles';
     // ── Basic fields ──────────────────────────────────────────────────────────
     const [title, setTitle] = useState(editSession?.title || '');
     const [description, setDescription] = useState(editSession?.description || '');
@@ -149,7 +138,7 @@ const CreateCoachingModal: React.FC<CreateCoachingModalProps> = ({ onClose, onCl
     const linkErrorFor = (value: string) => (isValidUrl(value) ? undefined : 'Please enter a valid URL starting with https:// or http://');
 
     // ── Session type change ───────────────────────────────────────────────────
-    const handleTypeChange = useCallback((type: FrontendType) => {
+    const handleTypeChange = useCallback((type: CoachingType) => {
         setSessionType(type);
         setSelectedGroupIds([]);
         setSelectedAgentIds([]);
@@ -209,16 +198,12 @@ const CreateCoachingModal: React.FC<CreateCoachingModalProps> = ({ onClose, onCl
             // Build participant arrays
             let tGroups: string[] = [];
             let tAgents: string[] = [];
-            const backendType: CoachingType = isGroupLeader
-                ? 'peer_circles'
-                : FRONTEND_TO_BACKEND[sessionType];
-
             if (isGroupLeader) {
                 // Peer Circle — agent list (all or specific)
                 tAgents = peerMode === 'specific' && selectedAgentIds.length
                     ? selectedAgentIds
                     : availableAgents.map(a => a.id);
-            } else if (sessionType === 'individual_coaching') {
+            } else if (sessionType === 'individual_coaching' || isPeerCircle) {
                 tAgents = selectedAgentIds;
             } else if (sessionType === 'group_coaching') {
                 tGroups = picksGroups ? selectedGroupIds : availableGroups.map(g => g.id);
@@ -229,7 +214,7 @@ const CreateCoachingModal: React.FC<CreateCoachingModalProps> = ({ onClose, onCl
             }
 
             const payload: CoachingSessionCreateBody = {
-                coachingType: backendType,
+                coachingType: sessionType,
                 title,
                 description: description || undefined,
                 startDate: startISO,
@@ -259,14 +244,14 @@ const CreateCoachingModal: React.FC<CreateCoachingModalProps> = ({ onClose, onCl
     // ── Who still has to be chosen ────────────────────────────────────────────
     // Group leaders can leave everyone unticked, which invites their whole group.
     const missingParticipants = isGroupLeader ? undefined
-        : sessionType === 'individual_coaching' ? (selectedAgentIds.length > 0 ? undefined : 'Choose at least one agent.')
+        : sessionType === 'individual_coaching' || isPeerCircle ? (selectedAgentIds.length > 0 ? undefined : 'Choose at least one agent.')
         : sessionType === 'group_coaching' ? (!picksGroups || selectedGroupIds.length > 0 ? undefined : 'Choose at least one group.')
         : selectedGroupIds.length > 0 || selectedAgentIds.length > 0 ? undefined : 'Choose at least one group or agent.';
 
     const formId = useId();
     const id = (name: string) => `${formId}-${name}`;
-    const kind = isGroupLeader ? 'peer circle meeting' : 'session';
-    const titleExample = isGroupLeader ? 'Monthly peer circle' : SESSION_TYPE_OPTIONS.find(o => o.value === sessionType)?.label;
+    const kind = isPeerCircle ? 'peer circle meeting' : 'session';
+    const titleExample = isPeerCircle ? 'Monthly peer circle' : SESSION_TYPE_OPTIONS.find(o => o.value === sessionType)?.label;
 
     const changeMode = (mode: TrainingMode) => { setTrainingMode(mode); setLink(''); fixed('link'); };
     const invalid = (key: keyof FormErrors) => ({
@@ -289,10 +274,10 @@ const CreateCoachingModal: React.FC<CreateCoachingModalProps> = ({ onClose, onCl
             onClose={onClose}
             onCloseAutoFocus={onCloseAutoFocus}
         >
-            {!isGroupLeader && (
+            {!isPeerCircle && (
                 <FieldSet>
                     <FieldLegend variant="label">Session type</FieldLegend>
-                    <RadioGroup value={sessionType} onValueChange={v => handleTypeChange(v as FrontendType)} className="gap-3">
+                    <RadioGroup value={sessionType} onValueChange={v => handleTypeChange(v as CoachingType)} className="gap-3">
                         {SESSION_TYPE_OPTIONS.map(o => (
                             <Choice key={o.value} id={id(o.value)} value={o.value} label={o.label}>{o.description}</Choice>
                         ))}
@@ -366,11 +351,11 @@ const CreateCoachingModal: React.FC<CreateCoachingModalProps> = ({ onClose, onCl
                     </>
                 )}
 
-                {!isGroupLeader && sessionType === 'individual_coaching' && (
+                {!isGroupLeader && (sessionType === 'individual_coaching' || isPeerCircle) && (
                     <AgentChecklist agents={availableAgents} selected={selectedAgentIds} onToggle={toggleAgent} hint="Select at least one agent." />
                 )}
 
-                {!isGroupLeader && sessionType === 'group_coaching' && (
+                {sessionType === 'group_coaching' && (
                     (isAdmin || isMasterTrainer) ? (
                         <>
                             <RadioGroup value={groupMode} onValueChange={v => setGroupMode(v as 'all' | 'specific')} className="gap-3">
@@ -386,7 +371,7 @@ const CreateCoachingModal: React.FC<CreateCoachingModalProps> = ({ onClose, onCl
                     )
                 )}
 
-                {!isGroupLeader && sessionType === 'seminar' && (
+                {sessionType === 'seminar' && (
                     <>
                         <GroupChecklist title="Groups" groups={availableGroups} selected={selectedGroupIds} onToggle={toggleGroup} hint={selectedAgentIds.length > 0 ? 'None selected' : 'Select at least one group or agent.'} />
                         <AgentChecklist title="Individual agents" agents={availableAgents} selected={selectedAgentIds} onToggle={toggleAgent} hint="None selected" />

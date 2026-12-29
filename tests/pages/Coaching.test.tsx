@@ -298,6 +298,28 @@ describe('Coaching: managing sessions', () => {
     expect(bodies[0]).toMatchObject({ title: 'New name', groupIds: ['g1'] });
   });
 
+  it.each<[string, 'admin' | 'masterTrainer1']>([
+    ['an admin', 'admin'],
+    ['a master trainer', 'masterTrainer1'],
+  ])("keeps a group leader's peer circle a peer circle when %s edits it", async (_who, userKey) => {
+    const invited = [td.users.mdrt_stars_agent.id];
+    loginAs(userKey);
+    server.use(http.get('/api/coaching-sessions', () => HttpResponse.json({
+      data: [{ ...booked(td.users.mdrt_stars_leader.id), coaching_type: 'peer_circles', targetGroupIds: [], targetAgentIds: invited }],
+    })));
+    const bodies: any[] = [];
+    putReturns(bodies);
+    renderWithProviders(<Coaching />);
+    await chooseFromMenu(/edit session/i);
+    const form = within(await screen.findByRole('dialog'));
+    await userEvent.clear(form.getByLabelText('Title'));
+    await userEvent.type(form.getByLabelText('Title'), 'New name');
+    await userEvent.click(form.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ coachingType: 'peer_circles', title: 'New name', groupIds: [], agentIds: invited });
+  });
+
   it('cancels a session only after the trainer confirms', async () => {
     const trainer = loginAs('mdrt_stars_trainer');
     server.use(http.get('/api/coaching-sessions', () => HttpResponse.json({ data: [booked(trainer.id)] })));
