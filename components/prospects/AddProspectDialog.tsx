@@ -5,6 +5,7 @@ import { useData } from '../../context/DataContext';
 import type { Prospect } from '../../types';
 import { fullPhone } from '../../utils/phone';
 import type { ContactValues } from '../../utils/prospectFlow';
+import { retryHint, withReference } from '../../services/apiClient';
 import { FormDialog } from '@/components/app/FormDialog';
 import { Button } from '@/components/ui/button';
 import { useContactForm } from './ContactFields';
@@ -36,8 +37,8 @@ export function AddProspectDialog({ onClose, linkState }: { onClose: () => void;
     try {
       const email = form.values.email.trim();
       setAdded(await addProspect({ fullName: form.values.name.trim(), phoneNum: fullPhone(form.values.phone), ...(email && { email }) }));
-    } catch {
-      setError("The prospect wasn't saved. Check your connection and try again.");
+    } catch (e) {
+      setError(withReference(`The prospect wasn't saved. ${retryHint(e)}`, e));
     } finally {
       setSaving(false);
     }

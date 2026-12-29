@@ -6,7 +6,7 @@ import type { components } from '../types.generated';
 type PointConfigObject = components['schemas']['PointConfigObject'];
 import { toast } from 'sonner';
 import { DEFAULT_POINT_CONFIG } from '../services/points';
-import { apiCall } from '../services/apiClient';
+import { apiCall, withReference } from '../services/apiClient';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { FieldError } from '@/components/ui/field';
@@ -192,8 +192,8 @@ const AdminRewardsContent: React.FC = () => {
       setSavedProspectPoints({ ...prospectPoints });
       setSavedCoachingPoints({ ...coachingPoints });
       toast.success('Points saved');
-    } catch {
-      setSaveError('Failed to save some point values. Please try again.');
+    } catch (e) {
+      setSaveError(withReference('Failed to save some point values. Please try again.', e));
     } finally {
       setIsSavingPoints(false);
     }

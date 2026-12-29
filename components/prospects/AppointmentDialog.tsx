@@ -4,6 +4,7 @@ import type { Prospect, ProspectUpdateBody } from '../../types';
 import { checkConflict, useCalendarConflicts } from '../../hooks/useCalendarConflicts';
 import { appointmentOf, appointmentUpdate, prospectStep } from '../../utils/prospectFlow';
 import type { AppointmentValues } from '../../utils/prospectFlow';
+import { retryHint, withReference } from '../../services/apiClient';
 import { FormDialog } from '@/components/app/FormDialog';
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -65,8 +66,8 @@ export function AppointmentDialog({ prospect: current, onSave, onClose, onCloseA
     try {
       await onSave(appointmentUpdate(prospect, values));
       onClose();
-    } catch {
-      setError("The appointment wasn't saved. Check your connection and try again.");
+    } catch (e) {
+      setError(withReference(`The appointment wasn't saved. ${retryHint(e)}`, e));
       setSaving(false);
     }
   };

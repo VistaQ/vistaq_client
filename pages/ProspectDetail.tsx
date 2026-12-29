@@ -4,7 +4,7 @@ import { Check, Mail, MessageCircle, MoreHorizontal, Pencil, Phone, SearchX } fr
 import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
 import { Prospect, ProspectUpdateBody, UserRole } from '../types';
-import { apiCall } from '../services/apiClient';
+import { apiCall, retryHint, withReference, type ApiError } from '../services/apiClient';
 import { formatMoney } from '../utils/format';
 import { fullPhone, localPhone } from '../utils/phone';
 import { appointmentOf, MEETING_PARTS, metUpdate, noMeetingUpdate, partsCovered, prospectStep, ProspectStep, totalAce } from '../utils/prospectFlow';
@@ -83,7 +83,7 @@ const ProspectDetail: React.FC = () => {
   const { prospects, users, updateProspect, deleteProspect } = useData();
 
   const [loaded, setLoaded] = useState<Prospect | null>(null);
-  const [loadError, setLoadError] = useState<'missing' | 'failed' | null>(null);
+  const [loadError, setLoadError] = useState<ApiError | null>(null);
   const [dialog, setDialog] = useState<OpenDialog>(() => (location.state?.book ? 'appointment' : null));
   const [busy, setBusy] = useState(false);
   const nextStep = useRef<HTMLHeadingElement>(null);
@@ -93,7 +93,7 @@ const ProspectDetail: React.FC = () => {
     setLoadError(null);
     apiCall<{ data: Prospect }>(`/prospects/${prospectId}`)
       .then(res => setLoaded(res.data))
-      .catch((e: { status?: number }) => setLoadError(e?.status === 404 ? 'missing' : 'failed'));
+      .catch((e: ApiError) => setLoadError(e));
   };
   useEffect(() => { setLoaded(null); load(); }, [prospectId]);
 
@@ -110,11 +110,12 @@ const ProspectDetail: React.FC = () => {
   const back = { label: 'Prospects', ...(location.state?.fromList ? { onClick: () => navigate(-1) } : { to: '/prospects' }) };
 
   if (!currentUser) return null;
-  if (loadError === 'missing' || (loadError === 'failed' && !prospect)) {
+  const missing = loadError?.status === 404;
+  if (loadError && (missing || !prospect)) {
     return (
       <div className="flex flex-col gap-6">
         <PageHeader title="Prospect" back={back} />
-        {loadError === 'failed' ? <LoadError title="This prospect didn't load" onRetry={load} /> : (
+        {!missing ? <LoadError title="This prospect didn't load" error={loadError} onRetry={load} /> : (
           <Card><EmptyState icon={SearchX} title="Prospect not found">They may have been deleted, or belong to an agent outside your groups.</EmptyState></Card>
         )}
       </div>
@@ -166,8 +167,8 @@ const ProspectDetail: React.FC = () => {
     try {
       await save(body);
       requestAnimationFrame(() => focusNextStep());
-    } catch {
-      showNotification('Not saved', 'Check your connection and try again.', 'error');
+    } catch (e) {
+      showNotification('Not saved', withReference(retryHint(e), e), 'error');
     } finally {
       setBusy(false);
     }
@@ -185,8 +186,8 @@ const ProspectDetail: React.FC = () => {
       await deleteProspect(prospect.id);
       showNotification('Deleted', `${prospect.prospect_name} was deleted.`, 'success');
       navigate('/prospects', { replace: true });
-    } catch {
-      showNotification('Not deleted', 'Check your connection and try again.', 'error');
+    } catch (e) {
+      showNotification('Not deleted', withReference(retryHint(e), e), 'error');
     }
   };
 
@@ -265,8 +266,8 @@ const ProspectDetail: React.FC = () => {
         }
       />
 
-      {loadError === 'failed' && (
-        <LoadError title="The latest details didn't load" onRetry={load}>This is the copy from your list, so check it before you change anything.</LoadError>
+      {loadError && (
+        <LoadError title="The latest details didn't load" error={loadError} onRetry={load}>This is the copy from your list, so check it before you change anything.</LoadError>
       )}
 
       <Progress prospect={prospect} step={step} />

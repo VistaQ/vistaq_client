@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { CalendarPlus, Check, ExternalLink, Link as LinkIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import { API_BASE_URL } from '../services/apiClient';
+import { API_BASE_URL, serverError, type ApiError } from '../services/apiClient';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -45,6 +45,7 @@ const EventPublicPage: React.FC = () => {
     const [event, setEvent] = useState<PublicEvent | null>(null);
     // "missing" is the server saying there is no such public event. "failed" is not getting an answer at all.
     const [status, setStatus] = useState<'loading' | 'ready' | 'missing' | 'failed'>('loading');
+    const [error, setError] = useState<ApiError | null>(null);
     const [attempt, setAttempt] = useState(0);
     const [copied, setCopied] = useState(false);
 
@@ -54,13 +55,14 @@ const EventPublicPage: React.FC = () => {
         setStatus('loading');
         fetch(`${API_BASE_URL}/events/${eventId}/public`, { cache: 'no-store' })
             .then(async r => {
-                if (r.status >= 500 || r.status === 429) throw new Error('Unavailable');
+                if (r.status >= 500) throw serverError(r);
+                if (r.status === 429) throw new Error('Unavailable');
                 const found: PublicEvent | null = r.ok ? (await r.json()).data : null;
                 if (!current) return;
                 setEvent(found);
                 setStatus(found ? 'ready' : 'missing');
             })
-            .catch(() => { if (current) setStatus('failed'); });
+            .catch(e => { if (current) { setError(e); setStatus('failed'); } });
         return () => { current = false; };
     }, [eventId, attempt]);
 
@@ -80,7 +82,7 @@ const EventPublicPage: React.FC = () => {
     }
 
     if (status === 'failed') {
-        return <Page><LoadError title="This event didn't load" onRetry={() => setAttempt(n => n + 1)} /></Page>;
+        return <Page><LoadError title="This event didn't load" error={error} onRetry={() => setAttempt(n => n + 1)} /></Page>;
     }
 
     if (status === 'missing' || !event) {

@@ -19,7 +19,7 @@ Built with Tailwind CSS v4 and shadcn/ui (Radix, `components.json`). Tokens live
 | Two to four views of the same content | `Segmented` |
 | Search | `SearchInput` |
 | A person | `PersonAvatar` beside their name |
-| A failed request | `LoadError` with a retry |
+| A failed request | `LoadError` with a retry, and the failure as `error` |
 | Nothing to show | `EmptyState` |
 | "Are you sure?" | `await confirm({ title, action, destructive })` |
 | Result of an action | `showNotification()`, or `toast` from `sonner` |
@@ -63,5 +63,5 @@ Motion shows a change of state and takes 100 to 250ms, on `transform` and `opaci
 ## Words
 
 - Buttons name their action: "Create group", "Delete user".
-- Errors say what went wrong and what to do next.
+- Errors say what went wrong and what to do next. A server error (500 and above) also ends with its reference, which finds the call in the backend's log. `apiCall` puts it in the message. With words of your own, use `withReference()`, and `errorToast()` for a message that has to stay open.
 - A figure that failed to load shows a dash and a message. It never shows as 0.

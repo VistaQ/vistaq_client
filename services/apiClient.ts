@@ -3,10 +3,34 @@ export const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 /** The API's 403 message for a deactivated account, on any endpoint. */
 export const INACTIVE_ACCOUNT_MESSAGE = 'Account is inactive';
 
+const SERVER_ERROR_MESSAGE = 'Something went wrong. Please try again.';
+
 export interface ApiError {
   status: number;
   message: string;
+  /** The backend's ID for the failed call, which finds it in the request log. Only on 500 and above. */
+  reference?: string;
 }
+
+/** What a failed call threw. Anything else that was thrown has no reference. */
+export type Failure = Partial<ApiError> | null | undefined;
+
+/** Ends `text` with the reference of each failed call, so the user can report it. No full stop after it: people copy it. */
+export const withReference = (text: string, ...errors: unknown[]): string => {
+  const references = [...new Set((errors as Failure[]).flatMap(e => e?.reference ?? []))].join(', ');
+  return references ? `${text.replace(/[^.!?]$/, '$&.')} Reference: ${references}` : text;
+};
+
+/** What to do after a failed call, for screens with their own words. Only blames the connection when the server gave no error. */
+export const retryHint = (...errors: unknown[]): string =>
+  (errors as Failure[]).some(e => (e?.status ?? 0) >= 500) ? SERVER_ERROR_MESSAGE : 'Check your connection and try again.';
+
+/** The error for a response of 500 or above. The gateway's own ID is the only one when the call never reached the API. */
+export const serverError = ({ status, headers }: Response, message = SERVER_ERROR_MESSAGE): ApiError => {
+  const reference = headers.get('x-correlation-id') || headers.get('apigw-requestid') || undefined;
+  const error: ApiError = { status, message, reference };
+  return { ...error, message: withReference(message, error) };
+};
 
 export interface ApiCallOptions {
   method?: string;
@@ -66,13 +90,14 @@ export const apiCall = async <T = any>(endpoint: string, options: ApiCallOptions
 
   if (!response.ok) {
     const apiMessage = (data as Record<string, unknown>).message as string || '';
+    // The API hides the cause of a 500. On the others it gives the reason, such as maintenance.
+    if (response.status >= 500) throw serverError(response, response.status === 500 ? undefined : apiMessage || undefined);
     let message: string;
     switch (response.status) {
       case 403:
         message = apiMessage === INACTIVE_ACCOUNT_MESSAGE ? apiMessage : "You don't have permission to do that.";
         break;
       case 429: message = "Too many attempts. Please try again later."; break;
-      case 500: message = "Something went wrong. Please try again."; break;
       default:  message = apiMessage || `Request failed with status ${response.status}`;
     }
     throw { status: response.status, message } as ApiError;

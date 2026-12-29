@@ -2,7 +2,7 @@ import React, { useRef, useState, useEffect } from 'react';
 import { useData } from '../context/DataContext';
 import { ReportJobResult, UploadAuditEntry, AgentCode } from '../types';
 import { FileSpreadsheet, History, TriangleAlert } from 'lucide-react';
-import { apiCall } from '../services/apiClient';
+import { apiCall, type ApiError } from '../services/apiClient';
 import { createAgentCodes } from '../services/agentCodes';
 import { uploadReport, waitForReportJob } from '../services/reportJobs';
 import { cn } from '@/lib/utils';
@@ -164,17 +164,17 @@ const Import: React.FC = () => {
   const [etlError, setEtlError] = useState<string | null>(null);
   const [uploadHistory, setUploadHistory] = useState<UploadAuditEntry[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
-  const [historyFailed, setHistoryFailed] = useState(false);
+  const [historyFailed, setHistoryFailed] = useState<ApiError | null>(null);
 
   const fetchHistory = async () => {
     setHistoryLoading(true);
-    setHistoryFailed(false);
+    setHistoryFailed(null);
     try {
       const res = await apiCall(`/sales-reports/uploads?year=${etlYear}&page=1&pageSize=50`);
       setUploadHistory(Array.isArray(res.data) ? res.data : []);
-    } catch (_) {
+    } catch (e) {
       setUploadHistory([]);
-      setHistoryFailed(true);
+      setHistoryFailed(e as ApiError);
     } finally {
       setHistoryLoading(false);
     }
@@ -266,7 +266,7 @@ const Import: React.FC = () => {
         {historyLoading ? (
           <div className="flex flex-col gap-3 px-4 pt-2 pb-4" aria-busy="true" aria-label="Loading upload history">{[0, 1, 2].map(i => <Skeleton key={i} className="h-9 w-full" />)}</div>
         ) : historyFailed ? (
-          <CardContent className="pt-2 pb-4"><LoadError title="Upload history didn't load" onRetry={fetchHistory} /></CardContent>
+          <CardContent className="pt-2 pb-4"><LoadError title="Upload history didn't load" error={historyFailed} onRetry={fetchHistory} /></CardContent>
         ) : uploadHistory.length === 0 ? (
           <EmptyState icon={History} title="No uploads yet" className="py-8">Sales reports uploaded for {etlYear} are listed here.</EmptyState>
         ) : (

@@ -186,7 +186,7 @@ const WelcomeModal: React.FC = () => {
 
         <DialogBody className="flex flex-col gap-5">
           {failed && (
-            <LoadError title="Your prospects didn't load" onRetry={refetchProspects}>
+            <LoadError title="Your prospects didn't load" error={prospectsError} onRetry={refetchProspects}>
               Missing figures show as a dash, not as zero.
             </LoadError>
           )}

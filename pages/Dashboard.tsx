@@ -4,7 +4,7 @@ import { ArrowRight, CalendarDays, ChevronRight, Layers } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
 import { DashboardStats, GroupStats, MONTH_LABELS, SalesReport, User, UserRole } from '../types';
-import { apiCall } from '../services/apiClient';
+import { apiCall, type ApiError } from '../services/apiClient';
 import { formatNumber, formatRM } from '../utils/format';
 import { findPendingMonths, monthlyTotals, pendingMonthsLabel, yearToDateLabel } from '../utils/salesMonths';
 import { buildSchedule, dayLabel, ScheduleItem } from '../utils/schedule';
@@ -112,7 +112,8 @@ const Pipeline: React.FC<{ stats?: DashboardStats['ytd'] | DashboardStats['mtd']
 };
 
 /** What is on in the next seven days, grouped by day. */
-const Schedule: React.FC<{ items: ScheduleItem[]; loading: boolean; failed: boolean; onRetry: () => void; className?: string }> = ({ items, loading, failed, onRetry, className }) => {
+const Schedule: React.FC<{ items: ScheduleItem[]; loading: boolean; errors: (ApiError | null)[]; onRetry: () => void; className?: string }> = ({ items, loading, errors, onRetry, className }) => {
+  const failed = errors.some(Boolean);
   const now = new Date();
   const shown = items.slice(0, MAX_SCHEDULE_ITEMS);
   const time = (d: Date) => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -124,7 +125,7 @@ const Schedule: React.FC<{ items: ScheduleItem[]; loading: boolean; failed: bool
         <CardAction><Button asChild variant="link" size="sm" className="-my-1.5 -mr-3"><Link to="/events">Open calendar</Link></Button></CardAction>
       </CardHeader>
       <CardContent>
-        {failed && <LoadError title="Some of your schedule didn't load" onRetry={onRetry} className="mb-3" />}
+        {failed && <LoadError title="Some of your schedule didn't load" error={errors} onRetry={onRetry} className="mb-3" />}
         {loading && shown.length === 0 ? (
           <div className="flex flex-col gap-3">{[0, 1, 2].map(i => <Skeleton key={i} className="h-12 w-full" />)}</div>
         ) : shown.length === 0 ? (
@@ -248,7 +249,7 @@ const ManagementDashboard: React.FC = () => {
       <PageHeader title="Dashboard" description={groupStatsError ? undefined : scope} actions={<PeriodSwitch value={period} onChange={setPeriod} />} />
 
       {(dashboardStatsError || salesReportsError || groupStatsError) && (
-        <LoadError title="Some figures didn't load" onRetry={() => { refetchDashboardStats(); refetchGroupStats(); refetchSalesReports(); }}>
+        <LoadError title="Some figures didn't load" error={[dashboardStatsError, salesReportsError, groupStatsError]} onRetry={() => { refetchDashboardStats(); refetchGroupStats(); refetchSalesReports(); }}>
           Missing figures show as a dash, not as zero.
         </LoadError>
       )}
@@ -264,14 +265,14 @@ const ManagementDashboard: React.FC = () => {
               { label: 'Agents', value: agents === undefined ? null : formatNumber(agents), hint: 'Including group leaders' },
             ]}
           />
-          <AceByMonth reports={salesReports} source="From sales reports" loading={isLoadingSalesReports} failed={salesReportsError} />
+          <AceByMonth reports={salesReports} source="From sales reports" loading={isLoadingSalesReports} failed={Boolean(salesReportsError)} />
           <Pipeline stats={stats} loading={isLoadingDashboardStats && !dashboardStats} />
-          <GroupRanking groups={groupStats} failed={groupStatsError} />
+          <GroupRanking groups={groupStats} failed={Boolean(groupStatsError)} />
         </div>
         <Schedule
           items={schedule}
           loading={isLoadingCoaching || isLoadingEvents}
-          failed={coachingError || eventsError}
+          errors={[coachingError, eventsError]}
           onRetry={() => { refetchEvents(); refetchCoachingSessions(); }}
         />
       </div>
@@ -347,7 +348,7 @@ const PersonalDashboard: React.FC = () => {
       <PageHeader title="Dashboard" description={`Welcome back, ${currentUser?.name ?? ''}.`} actions={<PeriodSwitch value={period} onChange={setPeriod} />} />
 
       {(dashboardStatsError || mySalesReportError) && (
-        <LoadError title="Some figures didn't load" onRetry={() => { refetchDashboardStats(); refetchMySalesReport(); }}>
+        <LoadError title="Some figures didn't load" error={[dashboardStatsError, mySalesReportError]} onRetry={() => { refetchDashboardStats(); refetchMySalesReport(); }}>
           Missing figures show as a dash, not as zero.
         </LoadError>
       )}
@@ -358,7 +359,7 @@ const PersonalDashboard: React.FC = () => {
           className="lg:col-start-2 lg:row-span-4 lg:row-start-1"
           items={schedule}
           loading={isLoadingCoaching || isLoadingEvents || isLoadingProspects}
-          failed={coachingError || eventsError || prospectsError}
+          errors={[coachingError, eventsError, prospectsError]}
           onRetry={() => { refetchEvents(); refetchCoachingSessions(); refetchProspects(); }}
         />
 
@@ -371,7 +372,7 @@ const PersonalDashboard: React.FC = () => {
           ]}
         />
 
-        <AceByMonth reports={mySalesReport ? [mySalesReport] : []} source="From your sales report" loading={isLoadingMySalesReport} failed={mySalesReportError} />
+        <AceByMonth reports={mySalesReport ? [mySalesReport] : []} source="From your sales report" loading={isLoadingMySalesReport} failed={Boolean(mySalesReportError)} />
 
         <Card>
           <CardHeader>

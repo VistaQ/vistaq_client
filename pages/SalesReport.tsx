@@ -198,7 +198,8 @@ const SalesReportPage: React.FC = () => {
   // The report of the year picked before stays in memory until the new one arrives, so check its year.
   const isFetchingSales = viewedAgentId ? isLoadingSalesReports : isLoadingMySalesReport;
   const salesLoading = requestedYear !== selectedYear || (isFetchingSales && myReport?.year !== selectedYear);
-  const salesFailed = !salesLoading && (viewedAgentId ? salesReportsError : mySalesReportError);
+  const salesError = salesLoading ? null : viewedAgentId ? salesReportsError : mySalesReportError;
+  const salesFailed = Boolean(salesError);
   const hasSales = !salesLoading && myReport !== undefined;
   const n = selectedMonth; // effective period index (1-based)
 
@@ -292,7 +293,7 @@ const SalesReportPage: React.FC = () => {
   const totalProdACE   = productRows.reduce((s, r) => s + r.ace,   0);
 
   const prospectsLoading = isLoadingProspects && prospects.length === 0;
-  const prospectsMissing = prospectsLoading || prospectsError;
+  const prospectsMissing = prospectsLoading || Boolean(prospectsError);
 
   // ─── Monthly trend data ───────────────────────────────────────────────────
   const trendData: TrendPoint[] = MONTH_LABELS.slice(0, n).map((label, idx) => {
@@ -822,6 +823,7 @@ const SalesReportPage: React.FC = () => {
       {(salesFailed || prospectsError) && (
         <LoadError
           title={salesFailed && prospectsError ? "Sales and prospect figures didn't load" : salesFailed ? "Sales figures didn't load" : "Prospect figures didn't load"}
+          error={[salesError, prospectsError]}
           onRetry={() => { if (salesFailed) loadSales(); if (prospectsError) refetchProspects(); }}
         />
       )}

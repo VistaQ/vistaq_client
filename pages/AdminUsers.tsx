@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Ellipsis, Pencil, Plus, Trash2, UserCheck, Users, UserX } from 'lucide-react';
-import { toast } from 'sonner';
+import { errorToast } from '@/components/app/errorToast';
 import { useAuth } from '../context/AuthContext';
 import { User, UserRole, getRoleLabel, Group } from '../types';
-import { apiCall } from '../services/apiClient';
+import { apiCall, type ApiError } from '../services/apiClient';
 import { formChanged } from '../utils/formChanged';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -170,8 +170,8 @@ const UserManagement: React.FC = () => {
   const [users, setUsers] = useState<User[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
   const [loading, setLoading] = useState(true);
-  const [usersFailed, setUsersFailed] = useState(false);
-  const [groupsFailed, setGroupsFailed] = useState(false);
+  const [usersFailed, setUsersFailed] = useState<ApiError | null>(null);
+  const [groupsFailed, setGroupsFailed] = useState<ApiError | null>(null);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [filterRole, setFilterRole] = useState<string>('all');
@@ -182,8 +182,8 @@ const UserManagement: React.FC = () => {
 
   const fetchData = async () => {
     const [usersRes, groupsRes] = await Promise.allSettled([apiCall('/users'), apiCall('/groups')]);
-    setUsersFailed(usersRes.status === 'rejected');
-    setGroupsFailed(groupsRes.status === 'rejected');
+    setUsersFailed(usersRes.status === 'rejected' ? usersRes.reason : null);
+    setGroupsFailed(groupsRes.status === 'rejected' ? groupsRes.reason : null);
     if (usersRes.status === 'fulfilled') {
       const raw = Array.isArray(usersRes.value?.data) ? usersRes.value.data : [];
       setUsers(raw.map((u: any) => ({ ...u, managedGroupIds: u.managed_group_ids ?? [] })));
@@ -221,7 +221,7 @@ const UserManagement: React.FC = () => {
       await deactivateUser(user.id);
       setStatus(user.id, 'inactive');
     } catch (err: any) {
-      toast.error(`${user.name} was not deactivated`, { description: err?.message || 'Please try again.' });
+      errorToast(`${user.name} was not deactivated`, err);
     }
   };
 
@@ -230,7 +230,7 @@ const UserManagement: React.FC = () => {
       await reactivateUser(user.id);
       setStatus(user.id, 'active');
     } catch (err: any) {
-      toast.error(`${user.name} was not reactivated`, { description: err?.message || 'Please try again.' });
+      errorToast(`${user.name} was not reactivated`, err);
     }
   };
 
@@ -245,7 +245,7 @@ const UserManagement: React.FC = () => {
     try {
       await deleteUser(user.id);
     } catch (err: any) {
-      toast.error(`${user.name} was not deleted`, { description: err?.message || 'Please try again.' });
+      errorToast(`${user.name} was not deleted`, err);
       return;
     }
     fetchData();
@@ -283,8 +283,8 @@ const UserManagement: React.FC = () => {
         />
       </div>
 
-      {usersFailed && <LoadError title="Users didn't load" onRetry={retry} />}
-      {!usersFailed && groupsFailed && <LoadError title="Group names didn't load" onRetry={retry}>Users are listed without their group.</LoadError>}
+      {usersFailed && <LoadError title="Users didn't load" error={usersFailed} onRetry={retry} />}
+      {!usersFailed && groupsFailed && <LoadError title="Group names didn't load" error={groupsFailed} onRetry={retry}>Users are listed without their group.</LoadError>}
 
       {loading ? (
         <Card className="gap-4 px-4" aria-busy="true" aria-label="Loading users">

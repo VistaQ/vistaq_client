@@ -152,7 +152,7 @@ describe('Prospect page — changing something later', () => {
 
   it('keeps what was typed when a save fails', async () => {
     await open(booked);
-    server.use(http.put('/api/prospects/:id', () => new HttpResponse(null, { status: 500 })));
+    server.use(http.put('/api/prospects/:id', () => new HttpResponse(null, { status: 500, headers: { 'x-correlation-id': 'JKZ1Lj8NKosEQOg=' } })));
     await press('Reschedule');
     const form = await dialog();
     await userEvent.clear(form.getByLabelText(/^Location/));
@@ -160,7 +160,7 @@ describe('Prospect page — changing something later', () => {
 
     await userEvent.click(form.getByRole('button', { name: 'Save changes' }));
 
-    expect(await form.findByText(/wasn't saved/)).toBeInTheDocument();
+    expect(await form.findByText("The appointment wasn't saved. Something went wrong. Please try again. Reference: JKZ1Lj8NKosEQOg=")).toBeInTheDocument();
     expect(form.getByLabelText(/^Location/)).toHaveValue('Bangsar');
   });
 

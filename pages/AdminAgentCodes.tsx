@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Check, IdCard, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react';
-import { toast } from 'sonner';
+import { errorToast } from '@/components/app/errorToast';
 import { useAuth } from '../context/AuthContext';
 import { UserRole, AgentCode } from '../types';
 import { apiCall } from '../services/apiClient';
@@ -136,7 +136,7 @@ const CodeRow: React.FC<CodeRowProps> = ({ code, onRenamed, onDeleted }) => {
       await apiCall(`/agent-codes/${encodeURIComponent(code.agentCode)}`, { method: 'DELETE' });
       onDeleted(code.agentCode);
     } catch (e: any) {
-      toast.error(`${code.agentCode} was not deleted`, { description: e?.message || 'Please try again.' });
+      errorToast(`${code.agentCode} was not deleted`, e);
     }
   };
 

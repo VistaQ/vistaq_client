@@ -5,7 +5,7 @@ import { ChevronRight, Layers, Users } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { useData } from "../context/DataContext";
 import { AgentStats, GroupDetailStats, GroupStats, UserRole } from "../types";
-import { apiCall } from "../services/apiClient";
+import { apiCall, type Failure } from "../services/apiClient";
 import { formatNumber, formatRM } from "../utils/format";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -209,7 +209,7 @@ const GroupList: React.FC<{ onOpen: (params: RowParams) => void }> = ({ onOpen }
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title="Group Progress" description="This year so far. Open a group to see its agents." />
-      {failed && <LoadError title={groupStats.length > 0 ? "These figures may be out of date" : "Group figures didn't load"} onRetry={load} />}
+      {failed && <LoadError title={groupStats.length > 0 ? "These figures may be out of date" : "Group figures didn't load"} error={groupStatsError} onRetry={load} />}
       {groupStats.length > 0 ? (
         <Card className="py-0 md:pt-2"><CompareTable heading="Group" rows={groupStats.map(groupRow)} onOpen={onOpen} /></Card>
       ) : isLoading ? (
@@ -229,7 +229,7 @@ const Group: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState("");
 
   const [groupDetailStats, setGroupDetailStats] = useState<GroupDetailStats | null>(null);
-  const [groupDetailError, setGroupDetailError] = useState(false);
+  const [groupDetailError, setGroupDetailError] = useState<Failure>(null);
   const [attempt, setAttempt] = useState(0);
 
   const isMultiGroupUser =
@@ -242,18 +242,18 @@ const Group: React.FC = () => {
   useEffect(() => {
     // Clear the last group first, so its figures never show under another group.
     setGroupDetailStats(null);
-    setGroupDetailError(false);
+    setGroupDetailError(null);
     if (!currentGroupId) return;
     let isCurrent = true;
     apiCall(`/groups/${currentGroupId}/stats`)
       .then(res => {
         if (!isCurrent) return;
         if (res.data) setGroupDetailStats(res.data);
-        else setGroupDetailError(true);
+        else setGroupDetailError({});
       })
       .catch(error => {
         console.error("Failed to fetch group detail stats:", error);
-        if (isCurrent) setGroupDetailError(true);
+        if (isCurrent) setGroupDetailError(error);
       });
     return () => { isCurrent = false; };
   }, [currentGroupId, attempt]);
@@ -289,7 +289,7 @@ const Group: React.FC = () => {
           description={agent && "This year so far"}
           back={{ label: groupDetailStats?.group_name ?? "Back to group", onClick: () => open(groupParams) }}
         />
-        {groupDetailError && <LoadError title="This agent's figures didn't load" onRetry={retry} />}
+        {groupDetailError && <LoadError title="This agent's figures didn't load" error={groupDetailError} onRetry={retry} />}
         {!isLoading && !groupDetailError && !agent && (
           <Card><EmptyState icon={Users} title="This agent isn't in the group">They may have moved to another group. Go back to pick someone else.</EmptyState></Card>
         )}
@@ -310,7 +310,7 @@ const Group: React.FC = () => {
         description={ytd && `${plural(ytd.agents_count ?? 0, "agent")}, this year so far`}
         back={isMultiGroupUser ? { label: "All groups", onClick: () => open({}) } : undefined}
       />
-      {groupDetailError ? <LoadError title="This group's figures didn't load" onRetry={retry} /> : (
+      {groupDetailError ? <LoadError title="This group's figures didn't load" error={groupDetailError} onRetry={retry} /> : (
         <>
           <StatStrip
             loading={isLoading}

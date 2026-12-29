@@ -1,7 +1,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import { Prospect, ProspectCreateBody, ProspectUpdateBody, User, UserRole, Event, CoachingSession, CoachingSessionCreateBody, CoachingSessionUpdateBody, Group, DashboardStats, GroupStats, SalesReport } from '../types';
-import { apiCall } from '../services/apiClient';
+import { apiCall, type ApiError } from '../services/apiClient';
 import { toLocalISO } from '../utils/dateUtils';
 
 interface DataContextType {
@@ -34,13 +34,13 @@ interface DataContextType {
   isLoadingDashboardStats: boolean;
 
   // Error states
-  eventsError: boolean;
-  coachingError: boolean;
-  prospectsError: boolean;
-  dashboardStatsError: boolean;
-  groupStatsError: boolean;
-  salesReportsError: boolean;
-  mySalesReportError: boolean;
+  eventsError: ApiError | null;
+  coachingError: ApiError | null;
+  prospectsError: ApiError | null;
+  dashboardStatsError: ApiError | null;
+  groupStatsError: ApiError | null;
+  salesReportsError: ApiError | null;
+  mySalesReportError: ApiError | null;
   refetchProspects: () => Promise<void>;
 
   // Coaching Methods
@@ -70,13 +70,13 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [isLoadingProspects, setIsLoadingProspects] = useState(false);
   const [isLoadingEvents, setIsLoadingEvents] = useState(false);
   const [isLoadingCoaching, setIsLoadingCoaching] = useState(false);
-  const [eventsError, setEventsError] = useState(false);
-  const [coachingError, setCoachingError] = useState(false);
-  const [prospectsError, setProspectsError] = useState(false);
-  const [dashboardStatsError, setDashboardStatsError] = useState(false);
-  const [groupStatsError, setGroupStatsError] = useState(false);
-  const [salesReportsError, setSalesReportsError] = useState(false);
-  const [mySalesReportError, setMySalesReportError] = useState(false);
+  const [eventsError, setEventsError] = useState<ApiError | null>(null);
+  const [coachingError, setCoachingError] = useState<ApiError | null>(null);
+  const [prospectsError, setProspectsError] = useState<ApiError | null>(null);
+  const [dashboardStatsError, setDashboardStatsError] = useState<ApiError | null>(null);
+  const [groupStatsError, setGroupStatsError] = useState<ApiError | null>(null);
+  const [salesReportsError, setSalesReportsError] = useState<ApiError | null>(null);
+  const [mySalesReportError, setMySalesReportError] = useState<ApiError | null>(null);
   const [dashboardStats, setDashboardStats] = useState<DashboardStats | null>(null);
   const [groupStats, setGroupStats] = useState<GroupStats[]>([]);
   const [isLoadingDashboardStats, setIsLoadingDashboardStats] = useState(false);
@@ -110,7 +110,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const isCurrent = () => fetchId === prospectsFetchRef.current;
 
     setIsLoadingProspects(true);
-    setProspectsError(false);
+    setProspectsError(null);
     try {
       // Admins and master trainers get pages, so follow nextToken to the end. Other roles
       // get everything at once, with no nextToken. Keyed by id because a prospect updated
@@ -129,7 +129,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setProspects([...byId.values()]);
     } catch (e) {
       console.error('[DataContext] fetchProspects:', e);
-      if (isCurrent()) setProspectsError(true);
+      if (isCurrent()) setProspectsError(e as ApiError);
     } finally {
       if (isCurrent()) setIsLoadingProspects(false);
     }
@@ -151,7 +151,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       return;
     }
 
-    setEventsError(false);
+    setEventsError(null);
     setIsLoadingEvents(true);
     try {
       const res = await apiCall('/events');
@@ -159,7 +159,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setEvents(raw as Event[]);
     } catch (e) {
       console.error('[DataContext] fetchEvents:', e);
-      setEventsError(true);
+      setEventsError(e as ApiError);
       setEvents([]);
     } finally {
       setIsLoadingEvents(false);
@@ -172,7 +172,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       return;
     }
 
-    setCoachingError(false);
+    setCoachingError(null);
     setIsLoadingCoaching(true);
     try {
       const res = await apiCall('/coaching-sessions');
@@ -180,7 +180,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setCoachingSessions(raw);
     } catch (e) {
       console.error('[DataContext] fetchCoachingSessions:', e);
-      setCoachingError(true);
+      setCoachingError(e as ApiError);
       setCoachingSessions([]);
     } finally {
       setIsLoadingCoaching(false);
@@ -190,13 +190,13 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const fetchDashboardStats = async () => {
     if (!localStorage.getItem('authToken')) return;
     setIsLoadingDashboardStats(true);
-    setDashboardStatsError(false);
+    setDashboardStatsError(null);
     try {
       const res = await apiCall('/dashboard/stats');
       if (res?.data) setDashboardStats(res.data);
     } catch (e) {
       console.error('[DataContext] fetchDashboardStats:', e);
-      setDashboardStatsError(true);
+      setDashboardStatsError(e as ApiError);
     } finally {
       setIsLoadingDashboardStats(false);
     }
@@ -204,14 +204,14 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   const fetchGroupStats = async () => {
     if (!localStorage.getItem('authToken')) return;
-    setGroupStatsError(false);
+    setGroupStatsError(null);
     try {
       const res = await apiCall('/groups/stats');
       const raw = Array.isArray(res.data) ? res.data as GroupStats[] : [];
       setGroupStats(raw);
     } catch (e) {
       console.error('[DataContext] fetchGroupStats:', e);
-      setGroupStatsError(true);
+      setGroupStatsError(e as ApiError);
     }
   };
 
@@ -224,14 +224,14 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const fetchId = ++salesReportsFetchRef.current;
     const isCurrent = () => fetchId === salesReportsFetchRef.current;
     setIsLoadingSalesReports(true);
-    setSalesReportsError(false);
+    setSalesReportsError(null);
     try {
       const res = await apiCall(`/sales-reports?year=${year}`);
       if (isCurrent()) setSalesReports(Array.isArray(res.data) ? res.data as SalesReport[] : []);
     } catch (e) {
       console.error('[DataContext] fetchSalesReports:', e);
       if (!isCurrent()) return;
-      setSalesReportsError(true);
+      setSalesReportsError(e as ApiError);
       setSalesReports([]);
     } finally {
       if (isCurrent()) setIsLoadingSalesReports(false);
@@ -243,7 +243,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const fetchId = ++mySalesReportFetchRef.current;
     const isCurrent = () => fetchId === mySalesReportFetchRef.current;
     setIsLoadingMySalesReport(true);
-    setMySalesReportError(false);
+    setMySalesReportError(null);
     try {
       const res = await apiCall(`/sales-reports/me?year=${year}`);
       if (isCurrent()) setMySalesReport((res.data as SalesReport) ?? null);
@@ -253,7 +253,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       if (e?.status === 404) setMySalesReport(null);
       else {
         console.error('[DataContext] fetchMySalesReport:', e);
-        setMySalesReportError(true);
+        setMySalesReportError(e);
         setMySalesReport(null);
       }
     } finally {

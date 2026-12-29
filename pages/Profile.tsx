@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { toast } from 'sonner';
 import { useAuth } from '../context/AuthContext';
 import { User, Group, UserRole } from '../types';
-import { apiCall } from '../services/apiClient';
+import { apiCall, withReference, type ApiError } from '../services/apiClient';
 import { formatRM } from '../utils/format';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -26,6 +26,7 @@ const Profile: React.FC = () => {
 
   const [groups, setGroups] = useState<Group[]>([]);
   const [groupsState, setGroupsState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [groupsError, setGroupsError] = useState<ApiError | null>(null);
   const [salesTarget, setSalesTarget] = useState<string>('');   // FYCt target
   const [fycTarget, setFycTarget] = useState<string>('');       // FYC target
   const [formData, setFormData] = useState<Partial<User>>({});
@@ -36,7 +37,7 @@ const Profile: React.FC = () => {
     setGroupsState('loading');
     apiCall('/groups')
       .then(res => { setGroups(Array.isArray(res.data) ? res.data : []); setGroupsState('ready'); })
-      .catch(() => setGroupsState('failed'));
+      .catch(e => { setGroupsError(e); setGroupsState('failed'); });
   };
 
   useEffect(() => {
@@ -165,7 +166,7 @@ const Profile: React.FC = () => {
                   <Input id="profile-group" type="text" readOnly value={groupName} className={READ_ONLY} aria-describedby="profile-group-hint" />
                   {groupFailed ? (
                     <div className="flex items-center justify-between gap-3">
-                      <FieldError id="profile-group-hint">Your group didn't load.</FieldError>
+                      <FieldError id="profile-group-hint" className="wrap-anywhere">{withReference("Your group didn't load.", groupsError)}</FieldError>
                       <Button variant="outline" size="sm" type="button" onClick={fetchGroups}>Try again</Button>
                     </div>
                   ) : (

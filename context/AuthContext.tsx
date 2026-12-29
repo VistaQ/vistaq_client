@@ -2,7 +2,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { User, UserRole, Notification } from '../types';
-import { apiCall } from '../services/apiClient';
+import { apiCall, withReference } from '../services/apiClient';
 
 // Session idle thresholds
 const IDLE_WARN_MS   = 25 * 60 * 1000; // 25 min of inactivity → show warning
@@ -296,8 +296,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     if (memberIds.length > 0) {
       try {
         await apiCall(`/groups/${res.data.id}`, { method: 'PUT', data: { member_ids: memberIds } });
-      } catch {
-        showNotification("Members Not Added", `Group "${name}" was created, but its members could not be added to it. Edit the group and add them again.`, "error");
+      } catch (e) {
+        showNotification("Members Not Added", withReference(`Group "${name}" was created, but its members could not be added to it. Edit the group and add them again.`, e), "error");
         return;
       }
     }

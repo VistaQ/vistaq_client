@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { withReference } from '../services/apiClient';
 import { CircleAlert, CircleCheck, WifiOff } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -35,6 +36,9 @@ const getLoginError = (err: any, action: 'send' | 'verify'): LoginError => {
   if (!err?.status) {
     return { message: 'Unable to connect. Please check your internet connection and try again.', isNetwork: true };
   }
+  if (err.status >= 500) {
+    return { message: withReference('Our servers are experiencing issues. Please try again in a few minutes.', err), isNetwork: false };
+  }
   const message = (() => {
     switch (err.status) {
       case 400:
@@ -45,10 +49,6 @@ const getLoginError = (err: any, action: 'send' | 'verify'): LoginError => {
         return 'This account has been deactivated. Please contact your admin.';
       case 429:
         return 'Too many sign-in attempts. Please wait a moment and try again.';
-      case 500:
-      case 502:
-      case 503:
-        return 'Our servers are experiencing issues. Please try again in a few minutes.';
       default:
         return err.message || 'Something went wrong. Please try again.';
     }

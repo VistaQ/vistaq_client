@@ -3,7 +3,7 @@ import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import type { LoginLocationState } from './Login';
 import { AuthShell } from '@/components/app/AuthShell';
-import { apiCall } from '../services/apiClient';
+import { apiCall, withReference, type ApiError } from '../services/apiClient';
 import { CircleAlert, WifiOff } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -24,6 +24,9 @@ const getRegisterErrorMessage = (err: any): { field: 'general' | 'email' | 'agen
   if (!status && (msg.toLowerCase().includes('network') || msg.toLowerCase().includes('fetch') || msg.toLowerCase().includes('failed to'))) {
     return { field: 'general', message: 'Unable to connect. Please check your internet connection and try again.' };
   }
+  if (status >= 500) {
+    return { field: 'general', message: withReference('Our servers are experiencing issues. Please try again in a few minutes.', err) };
+  }
   switch (status) {
     case 409:
       return { field: 'email', message: 'An account with this email already exists.' };
@@ -35,10 +38,6 @@ const getRegisterErrorMessage = (err: any): { field: 'general' | 'email' | 'agen
       if (msg.toLowerCase().includes('agent code')) return { field: 'agentCode', message: msg };
       if (msg.toLowerCase().includes('email')) return { field: 'email', message: msg };
       return { field: 'general', message: msg };
-    case 500:
-    case 502:
-    case 503:
-      return { field: 'general', message: 'Our servers are experiencing issues. Please try again in a few minutes.' };
     default:
       return { field: 'general', message: msg };
   }
@@ -68,19 +67,17 @@ const Signup: React.FC = () => {
 
   const [loading, setLoading] = useState(false);
   const [rateLimited, setRateLimited] = useState(false);
-  const [groupsLoadError, setGroupsLoadError] = useState(false);
+  const [groupsLoadError, setGroupsLoadError] = useState<ApiError | null>(null);
   const [groupsLoaded, setGroupsLoaded] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
 
   const fetchPublicGroups = () => {
-    setGroupsLoadError(false);
+    setGroupsLoadError(null);
     apiCall('/public/groups').then((res: any) => {
       const items: PublicGroup[] = Array.isArray(res.data) ? res.data : [];
       setPublicGroups(items);
       setGroupsLoaded(true);
-    }).catch(() => {
-      setGroupsLoadError(true);
-    });
+    }).catch(setGroupsLoadError);
   };
 
   useEffect(() => {
@@ -252,7 +249,7 @@ const Signup: React.FC = () => {
             {groupError && <FieldError id="signup-group-note">{groupError}</FieldError>}
             {groupsLoadError ? (
               <div className="flex items-center justify-between gap-3">
-                <FieldError id={groupError ? undefined : 'signup-group-note'}>Could not load groups.</FieldError>
+                <FieldError id={groupError ? undefined : 'signup-group-note'} className="wrap-anywhere">{withReference('Could not load groups.', groupsLoadError)}</FieldError>
                 <Button variant="outline" size="sm" type="button" onClick={fetchPublicGroups} className="w-auto">Try again</Button>
               </div>
             ) : !groupError && (

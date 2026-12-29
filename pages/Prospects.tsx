@@ -240,7 +240,7 @@ const Prospects: React.FC = () => {
       </div>
 
       {prospectsError && (
-        <LoadError title={hasData ? "The latest prospects didn't load" : "Your prospects didn't load"} onRetry={refetchProspects}>
+        <LoadError title={hasData ? "The latest prospects didn't load" : "Your prospects didn't load"} error={prospectsError} onRetry={refetchProspects}>
           {hasData ? 'This list may be out of date.' : undefined}
         </LoadError>
       )}

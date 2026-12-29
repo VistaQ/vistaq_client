@@ -4,6 +4,7 @@ import type { Prospect, ProspectUpdateBody } from '../../types';
 import { formatMoney } from '../../utils/format';
 import { MEETING_PARTS, needsWholeMeeting, outcomeUpdate, partsCovered } from '../../utils/prospectFlow';
 import type { MeetingPart, Outcome } from '../../utils/prospectFlow';
+import { retryHint, withReference } from '../../services/apiClient';
 import { FormDialog } from '@/components/app/FormDialog';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -95,8 +96,8 @@ export function OutcomeDialog({ prospect: current, onSave, onClose, onCloseAutoF
     try {
       await onSave(update);
       onClose();
-    } catch {
-      setError("The outcome wasn't saved. Check your connection and try again.");
+    } catch (e) {
+      setError(withReference(`The outcome wasn't saved. ${retryHint(e)}`, e));
       setSaving(false);
     }
   };

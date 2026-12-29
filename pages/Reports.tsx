@@ -3,7 +3,7 @@ import { Download, FileText } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
 import { UserRole, Group, Prospect } from '../types';
-import { apiCall } from '../services/apiClient';
+import { apiCall, type ApiError } from '../services/apiClient';
 import { csvCell, formatNumber, formatRM } from '../utils/format';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -33,11 +33,11 @@ const Reports: React.FC = () => {
 
   const [groups, setGroups] = useState<Group[]>([]);
 
-  const [groupsError, setGroupsError] = useState(false);
+  const [groupsError, setGroupsError] = useState<ApiError | null>(null);
 
   const fetchGroups = () => {
-    setGroupsError(false);
-    apiCall('/groups').then(res => setGroups(Array.isArray(res.data) ? res.data : [])).catch(() => setGroupsError(true));
+    setGroupsError(null);
+    apiCall('/groups').then(res => setGroups(Array.isArray(res.data) ? res.data : [])).catch(setGroupsError);
   };
   useEffect(fetchGroups, []);
 
@@ -131,7 +131,7 @@ const Reports: React.FC = () => {
 
   const loading = isLoadingProspects && scopedProspects.length === 0;
   // Nothing arrived, so the figures are unknown rather than zero.
-  const unknown = prospectsError && scopedProspects.length === 0;
+  const unknown = Boolean(prospectsError) && scopedProspects.length === 0;
 
   return (
     <div className="flex flex-col gap-6">
@@ -142,12 +142,12 @@ const Reports: React.FC = () => {
       />
 
       {prospectsError && (
-        <LoadError title={unknown ? "The report didn't load" : "The latest prospects didn't load"} onRetry={refetchProspects}>
+        <LoadError title={unknown ? "The report didn't load" : "The latest prospects didn't load"} error={prospectsError} onRetry={refetchProspects}>
           {unknown ? 'Missing figures show as a dash, not as zero.' : 'These figures may be out of date.'}
         </LoadError>
       )}
       {isTrainer && groupsError && (
-        <LoadError title="Your groups didn't load" onRetry={fetchGroups}>You can't filter by group until they do.</LoadError>
+        <LoadError title="Your groups didn't load" error={groupsError} onRetry={fetchGroups}>You can't filter by group until they do.</LoadError>
       )}
 
       <div className="flex flex-col gap-3">

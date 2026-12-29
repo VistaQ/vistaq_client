@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { Prospect, ProspectUpdateBody } from '../../types';
 import { noMeetingUpdate } from '../../utils/prospectFlow';
+import { retryHint, withReference } from '../../services/apiClient';
 import { FormDialog } from '@/components/app/FormDialog';
 import { FieldError } from '@/components/ui/field';
 import { ChoiceList } from './ChoiceList';
@@ -27,8 +28,8 @@ export function NoMeetingDialog({ prospect: current, title, onSave, onClose, onC
     try {
       await onSave(noMeetingUpdate(prospect, choice));
       onClose();
-    } catch {
-      setError("This wasn't saved. Check your connection and try again.");
+    } catch (e) {
+      setError(withReference(`This wasn't saved. ${retryHint(e)}`, e));
       setSaving(false);
     }
   };

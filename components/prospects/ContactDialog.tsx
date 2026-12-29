@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Prospect, ProspectUpdateBody } from '../../types';
 import { localPhone } from '../../utils/phone';
 import { contactUpdate } from '../../utils/prospectFlow';
+import { retryHint, withReference } from '../../services/apiClient';
 import { FormDialog } from '@/components/app/FormDialog';
 import { useContactForm } from './ContactFields';
 
@@ -24,8 +25,8 @@ export function ContactDialog({ prospect: current, onSave, onClose }: {
     try {
       await onSave(contactUpdate(prospect, form.values));
       onClose();
-    } catch {
-      setError("The details weren't saved. Check your connection and try again.");
+    } catch (e) {
+      setError(withReference(`The details weren't saved. ${retryHint(e)}`, e));
       setSaving(false);
     }
   };

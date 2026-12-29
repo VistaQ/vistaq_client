@@ -1,12 +1,13 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, CircleCheck, Ellipsis, GraduationCap, Pencil, Plus, X } from 'lucide-react';
 import { toast } from 'sonner';
+import { errorToast } from '@/components/app/errorToast';
 import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
 import {
   COACHING_TYPE_LABELS, CoachingAttendance, CoachingSession, CoachingSessionDetail, Group, PointConfig, TRAINING_MODE_LABELS, User, UserRole,
 } from '../types';
-import { apiCall } from '../services/apiClient';
+import { apiCall, type ApiError } from '../services/apiClient';
 import { DEFAULT_POINT_CONFIG } from '../services/points';
 import CreateCoachingModal from '../components/CreateCoachingModal';
 import {
@@ -151,15 +152,15 @@ const AttendanceGroup: React.FC<{ title: string; records: CoachingAttendance[]; 
 const AttendanceDialog: React.FC<{ session: CoachingSession; onClose: () => void; onCloseAutoFocus: (e: Event) => void }> = ({ session, onClose, onCloseAutoFocus }) => {
   // The session list has no attendance records, only counts, so load them when the dialog opens.
   const [attendance, setAttendance] = useState<CoachingAttendance[] | null>(null);
-  const [loadError, setLoadError] = useState(false);
+  const [loadError, setLoadError] = useState<ApiError | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let ignore = false;
-    setLoadError(false);
+    setLoadError(null);
     apiCall<{ data: CoachingSessionDetail }>(`/coaching-sessions/${session.id}`)
       .then(res => { if (!ignore) setAttendance(res.data.attendance); })
-      .catch(() => { if (!ignore) setLoadError(true); });
+      .catch(e => { if (!ignore) setLoadError(e); });
     return () => { ignore = true; };
   }, [session.id, attempt]);
 
@@ -180,7 +181,7 @@ const AttendanceDialog: React.FC<{ session: CoachingSession; onClose: () => void
         </DialogHeader>
         <DialogBody>
           {loadError ? (
-            <LoadError title="Could not load the attendance list" onRetry={() => setAttempt(n => n + 1)} />
+            <LoadError title="Could not load the attendance list" error={loadError} onRetry={() => setAttempt(n => n + 1)} />
           ) : attendance === null ? (
             <div role="status" className="flex flex-col gap-3">
               <span className="sr-only">Loading attendance</span>
@@ -443,8 +444,8 @@ const Coaching: React.FC = () => {
 
   const [groups, setGroups] = useState<Group[]>([]);
   const [users, setUsers] = useState<User[]>([]);
-  const [groupsLoadError, setGroupsLoadError] = useState(false);
-  const [usersLoadError, setUsersLoadError] = useState(false);
+  const [groupsLoadError, setGroupsLoadError] = useState<ApiError | null>(null);
+  const [usersLoadError, setUsersLoadError] = useState<ApiError | null>(null);
   const [asked, setAsked] = useState(false);
 
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -458,14 +459,14 @@ const Coaching: React.FC = () => {
   const returnFocus = (e: Event) => { e.preventDefault(); openedFrom.current?.focus(); };
 
   const loadGroupsAndUsers = () => {
-    setGroupsLoadError(false);
-    setUsersLoadError(false);
+    setGroupsLoadError(null);
+    setUsersLoadError(null);
     apiCall('/groups')
       .then(res => setGroups(Array.isArray(res.data) ? res.data : []))
-      .catch(() => setGroupsLoadError(true));
+      .catch(setGroupsLoadError);
     apiCall('/users')
       .then(res => setUsers(Array.isArray(res.data) ? res.data : []))
-      .catch(() => setUsersLoadError(true));
+      .catch(setUsersLoadError);
   };
 
   useEffect(() => {
@@ -499,7 +500,7 @@ const Coaching: React.FC = () => {
       if (session.link) window.open(session.link, '_blank', 'noopener,noreferrer');
     } catch (e) {
       console.error('[Coaching] joinCoachingSession:', e);
-      toast.error('You have not joined the session', { description: (e as Error)?.message || 'Check your connection and try again.' });
+      errorToast('You have not joined the session', e);
     } finally {
       setJoiningId(null);
     }
@@ -511,7 +512,7 @@ const Coaching: React.FC = () => {
       toast.success('Session cancelled');
     } catch (e) {
       console.error('[Coaching] updateCoachingSession:', e);
-      toast.error('The session was not cancelled', { description: (e as Error)?.message || 'Check your connection and try again.' });
+      errorToast('The session was not cancelled', e);
     }
   };
 
@@ -526,11 +527,11 @@ const Coaching: React.FC = () => {
       />
 
       {(groupsLoadError || usersLoadError) && isManagement && (
-        <LoadError title={`${notLoaded} didn't load`} onRetry={loadGroupsAndUsers}>You need them to choose who to invite to a session.</LoadError>
+        <LoadError title={`${notLoaded} didn't load`} error={[groupsLoadError, usersLoadError]} onRetry={loadGroupsAndUsers}>You need them to choose who to invite to a session.</LoadError>
       )}
 
       {coachingError ? (
-        <LoadError title="Coaching sessions didn't load" onRetry={refetchCoachingSessions} />
+        <LoadError title="Coaching sessions didn't load" error={coachingError} onRetry={refetchCoachingSessions} />
       ) : coachingSessions.length > 0 ? (
         <SessionList
           sessions={coachingSessions}

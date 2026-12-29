@@ -3,10 +3,11 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Archive, CalendarDays, CalendarPlus, Check, ChevronLeft, ChevronRight, Ellipsis, ExternalLink, Link as LinkIcon, Pencil, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { errorToast } from '@/components/app/errorToast';
 import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
 import { UserRole, Event, CoachingSession, Prospect, Group, User, TRAINING_MODE_LABELS } from '../types';
-import { ApiError, apiCall } from '../services/apiClient';
+import { apiCall, retryHint, type ApiError } from '../services/apiClient';
 import { useCalendarConflicts, checkConflict } from '../hooks/useCalendarConflicts';
 import { ITEM_TYPE_STYLES, CANCELLED_ITEM_STYLE, CalItemType } from '../constants/tokens';
 import { formChanged } from '../utils/formChanged';
@@ -650,13 +651,14 @@ const Calendar: React.FC<{ currentUser: User }> = ({ currentUser }) => {
     const [groups, setGroups] = useState<Group[]>([]);
     const [users, setUsers] = useState<User[]>([]);
     const [audience, setAudience] = useState<'loading' | 'ready' | 'failed'>('loading');
+    const [audienceError, setAudienceError] = useState<ApiError | null>(null);
 
     const loadAudience = () => {
         setAudience('loading');
         Promise.all([
             apiCall('/groups').then(res => setGroups(Array.isArray(res.data) ? res.data : [])),
             apiCall('/users').then(res => setUsers(Array.isArray(res.data) ? res.data : [])),
-        ]).then(() => setAudience('ready')).catch(() => setAudience('failed'));
+        ]).then(() => setAudience('ready')).catch(e => { setAudienceError(e); setAudience('failed'); });
     };
 
     useEffect(() => {
@@ -774,6 +776,7 @@ const Calendar: React.FC<{ currentUser: User }> = ({ currentUser }) => {
     const sortedItems = [...calItems].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
     const loading = isLoadingEvents || isLoadingCoaching || (!isManagementOnly && isLoadingProspects);
+    const loadErrors = [eventsError, coachingError, isManagementOnly ? null : prospectsError];
     const missing = [
         ...(eventsError ? ['events'] : []),
         ...(coachingError ? ['coaching sessions'] : []),
@@ -940,7 +943,7 @@ const Calendar: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                 setIsDetailOpen(false);
                 toast.success('Event deleted');
             } catch (e) {
-                toast.error("The event wasn't deleted", { description: (e as ApiError)?.message });
+                errorToast("The event wasn't deleted", e);
             }
         }
     };
@@ -984,13 +987,14 @@ const Calendar: React.FC<{ currentUser: User }> = ({ currentUser }) => {
             {missing.length > 0 && (
                 <LoadError
                     title="Some of your calendar didn't load"
+                    error={loadErrors}
                     onRetry={() => {
                         if (eventsError) refetchEvents();
                         if (coachingError) refetchCoachingSessions();
                         if (prospectsError) refetchProspects();
                     }}
                 >
-                    Missing: {missing.join(', ')}. Check your connection and try again.
+                    Missing: {missing.join(', ')}. {retryHint(...loadErrors)}
                 </LoadError>
             )}
 
@@ -1120,7 +1124,7 @@ const Calendar: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                         {!isAgent && (
                             <FieldSet aria-describedby={errors.audience ? 'event-audience-error' : undefined}>
                                 <FieldLegend variant="label">Who it's for <span aria-hidden className="text-destructive">*</span></FieldLegend>
-                                {audience === 'failed' && <LoadError title="Groups and agents didn't load" onRetry={loadAudience} />}
+                                {audience === 'failed' && <LoadError title="Groups and agents didn't load" error={audienceError} onRetry={loadAudience} />}
 
                                 {isGroupLeader ? (
                                     <Field orientation="horizontal">

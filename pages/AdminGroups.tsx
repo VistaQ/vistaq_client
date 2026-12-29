@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Layers, Plus } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { UserRole, Group, User } from '../types';
-import { apiCall } from '../services/apiClient';
+import { apiCall, type ApiError } from '../services/apiClient';
 import { formChanged } from '../utils/formChanged';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -215,7 +215,7 @@ const GroupManagement: React.FC = () => {
   const [groups, setGroups] = useState<Group[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<ApiError | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
 
   const [formOpen, setFormOpen] = useState(false);
@@ -229,9 +229,9 @@ const GroupManagement: React.FC = () => {
       setGroups(Array.isArray(groupsRes?.data) ? groupsRes.data : []);
       const rawUsers = Array.isArray(usersRes?.data) ? usersRes.data : [];
       setUsers(rawUsers.map((u: any) => ({ ...u, managedGroupIds: u.managed_group_ids ?? [] })));
-      setFailed(false);
-    } catch {
-      setFailed(true);
+      setFailed(null);
+    } catch (e) {
+      setFailed(e as ApiError);
     } finally {
       setLoading(false);
     }
@@ -247,7 +247,7 @@ const GroupManagement: React.FC = () => {
       <PageHeader
         title="Group Management"
         description="Set each group's leader, trainers and agents."
-        actions={<Button onClick={() => openForm(null)} disabled={loading || failed}><Plus aria-hidden />Create group</Button>}
+        actions={<Button onClick={() => openForm(null)} disabled={loading || Boolean(failed)}><Plus aria-hidden />Create group</Button>}
       />
 
       {loading ? (
@@ -255,7 +255,7 @@ const GroupManagement: React.FC = () => {
           {[0, 1, 2, 3].map(i => <Skeleton key={i} className="h-10 w-full" />)}
         </Card>
       ) : failed ? (
-        <LoadError title="Groups didn't load" onRetry={() => { setLoading(true); fetchData(); }} />
+        <LoadError title="Groups didn't load" error={failed} onRetry={() => { setLoading(true); fetchData(); }} />
       ) : (
         <>
           <SearchInput label="Search groups by name" placeholder="Search groups..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)} className="w-full sm:w-72" />

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
 import { UserRole, SalesReport as SalesReportType, Group, MONTH_LABELS } from '../types';
-import { apiCall } from '../services/apiClient';
+import { apiCall, type ApiError } from '../services/apiClient';
 import { formatNumber, formatRM } from '../utils/format';
 import { findPendingMonths, monthlyTotals, pendingMonthsLabel, yearToDateLabel } from '../utils/salesMonths';
 import { BarChart2, ChevronDown, ChevronRight, Download, Lock, SearchX } from 'lucide-react';
@@ -108,15 +108,15 @@ const GroupSalesReport: React.FC = () => {
   // null = "All Groups" overview (multi-group viewers); a key = drilled into that group
   const [selectedGroupKey, setSelectedGroupKey] = useState<string | null>(null);
   const [groups, setGroups] = useState<Group[]>([]);
-  const [groupsFailed,  setGroupsFailed]  = useState(false);
+  const [groupsFailed,  setGroupsFailed]  = useState<ApiError | null>(null);
   const [requestedYear, setRequestedYear] = useState<number | null>(null);
 
   const toggleTrend = (key: string) =>
     setTrendLines(prev => { const s = new Set(prev); if (s.has(key)) s.delete(key); else s.add(key); return s; });
 
   const loadGroups = () => {
-    setGroupsFailed(false);
-    apiCall('/groups').then(res => setGroups(Array.isArray(res.data) ? res.data : [])).catch(() => setGroupsFailed(true));
+    setGroupsFailed(null);
+    apiCall('/groups').then(res => setGroups(Array.isArray(res.data) ? res.data : [])).catch(setGroupsFailed);
   };
 
   useEffect(() => {
@@ -351,9 +351,9 @@ const GroupSalesReport: React.FC = () => {
         }
       />
 
-      {loadFailed && <LoadError title="Group sales didn't load" onRetry={() => refetchSalesReports(selectedYear)} />}
+      {loadFailed && <LoadError title="Group sales didn't load" error={salesReportsError} onRetry={() => refetchSalesReports(selectedYear)} />}
       {groupsFailed && !loadFailed && (
-        <LoadError title="Group names didn't load" onRetry={loadGroups}>The figures are complete, but groups show without their names.</LoadError>
+        <LoadError title="Group names didn't load" error={groupsFailed} onRetry={loadGroups}>The figures are complete, but groups show without their names.</LoadError>
       )}
 
       {isLoading ? (
