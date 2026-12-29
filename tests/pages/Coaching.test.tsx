@@ -215,6 +215,23 @@ describe('Coaching: what an agent sees', () => {
     expect(screen.getAllByRole('button', { name: /join session/i })).toHaveLength(2);
   });
 
+  it('says "Did not attend" only on sessions the agent was invited to', async () => {
+    loginAs('mdrt_stars_agent');
+    // Everyone invited has an attendance record, for sessions open to everyone too. No record: never invited.
+    listReturns(
+      session('before', 'Before I joined the group', -30 * HOUR, { targetGroupIds: ['g1'], my_attendance: null }),
+      session('marked', 'Open to everyone', -8 * HOUR, { my_attendance: 'did_not_attend' }),
+      session('unmarked', 'Not marked yet', -5 * HOUR, { my_attendance: 'pending' }),
+    );
+    renderWithProviders(<Coaching />);
+
+    const row = (title: string) => within(screen.getByRole('heading', { name: title }).closest('li')!);
+    await screen.findByText('Before I joined the group');
+    expect(row('Before I joined the group').queryByText('Did not attend')).not.toBeInTheDocument();
+    expect(row('Open to everyone').getByText('Did not attend')).toBeInTheDocument();
+    expect(row('Not marked yet').getByText('Did not attend')).toBeInTheDocument();
+  });
+
   it("doesn't tell group leaders they missed a session they ran without being invited", async () => {
     const leader = loginAs('mdrt_stars_leader');
     listReturns(
