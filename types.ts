@@ -63,16 +63,6 @@ export interface Notification {
 
 
 
-export interface BadgeTier {
-  id: string;
-  name: string;
-  level: number;        // Numeric level (1 = Foundation, 8 = Achiever)
-  threshold: number;
-  color: string;
-  bg: string;
-  lottieUrl?: string; // Optional Lottie animation JSON URL
-}
-
 export interface PointConfig {
   // Category 1: Prospect Management
   prospectBasicInfo: number;      // default 2

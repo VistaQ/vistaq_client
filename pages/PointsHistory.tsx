@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Check, History } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { useData } from '../context/DataContext';
+import { BADGE_TIERS } from '../constants/tokens';
 import { apiCall } from '../services/apiClient';
 import { formatNumber } from '../utils/format';
 import type { components } from '../types.generated';
@@ -57,7 +57,6 @@ const LOAD_ERROR = 'Check your connection and try again.';
 
 const PointsHistory: React.FC = () => {
   const { currentUser }    = useAuth();
-  const { badgeTiers }     = useData();
   // The category stays set while the dialog closes, so its title and rows don't change on the way out.
   const [historyCategory, setHistoryCategory] = useState<HistoryCategory>('prospect');
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -124,14 +123,13 @@ const PointsHistory: React.FC = () => {
   }
 
   const totalPoints = pointsData.total;
-  const sortedBadges = [...badgeTiers].sort((a, b) => a.threshold - b.threshold);
 
-  const currentBadgeIndex = sortedBadges.reduce(
+  const currentBadgeIndex = BADGE_TIERS.reduce(
     (best, tier, i) => (totalPoints >= tier.threshold ? i : best), 0
   );
-  const currentBadge = sortedBadges[currentBadgeIndex];
-  const nextBadge    = sortedBadges[currentBadgeIndex + 1] ?? null;
-  const levelOf = (index: number) => sortedBadges[index].level ?? index + 1;
+  const currentBadge = BADGE_TIERS[currentBadgeIndex];
+  const nextBadge    = BADGE_TIERS[currentBadgeIndex + 1] ?? null;
+  const levelOf = (index: number) => BADGE_TIERS[index].level ?? index + 1;
 
   const progressToNext = nextBadge
     ? Math.min(100, Math.max(0,
@@ -223,7 +221,7 @@ const PointsHistory: React.FC = () => {
             <CardDescription>Points needed to reach each one</CardDescription>
           </CardHeader>
           <ol className="px-2">
-            {sortedBadges.map((m, i) => {
+            {BADGE_TIERS.map((m, i) => {
               const isEarned  = totalPoints >= m.threshold;
               const isCurrent = m.id === currentBadge?.id;
               return (

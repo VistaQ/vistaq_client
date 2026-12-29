@@ -1,20 +1,18 @@
 
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
-import { Prospect, ProspectCreateBody, ProspectUpdateBody, User, UserRole, BadgeTier, Event, CoachingSession, CoachingSessionCreateBody, CoachingSessionUpdateBody, Group, DashboardStats, GroupStats, SalesReport } from '../types';
+import { Prospect, ProspectCreateBody, ProspectUpdateBody, User, UserRole, Event, CoachingSession, CoachingSessionCreateBody, CoachingSessionUpdateBody, Group, DashboardStats, GroupStats, SalesReport } from '../types';
 import { apiCall } from '../services/apiClient';
 import { toLocalISO } from '../utils/dateUtils';
 
 interface DataContextType {
   prospects: Prospect[];
   users: User[]; // tenant user list — for mapping agent_id → group_id
-  badgeTiers: BadgeTier[];
   events: Event[];
   addProspect: (body: ProspectCreateBody) => Promise<Prospect>;
   updateProspect: (id: string, updates: ProspectUpdateBody) => Promise<Prospect>;
   getProspectsByScope: (user: User) => Prospect[];
   getGroupProspects: (groupId: string) => Prospect[];
   deleteProspect: (id: string) => Promise<void>;
-  updateBadgeTiers: (tiers: BadgeTier[]) => Promise<void>;
 
   // Event Methods
   addEvent: (evt: Partial<Event>) => Promise<void>;
@@ -65,14 +63,9 @@ interface DataContextType {
 
 const DataContext = createContext<DataContextType | undefined>(undefined);
 
-import { DEFAULT_BADGE_TIERS } from '../constants/tokens';
-// Default Milestones (Fallback) — sourced from constants/tokens.ts
-const DEFAULT_MILESTONES: BadgeTier[] = DEFAULT_BADGE_TIERS;
-
 export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [prospects, setProspects] = useState<Prospect[]>([]);
   const [users, setUsers] = useState<User[]>([]); // tenant users — used to map prospect.agent_id → group_id for scoping
-  const [badgeTiers, setBadgeTiers] = useState<BadgeTier[]>(DEFAULT_MILESTONES);
   const [events, setEvents] = useState<Event[]>([]);
   const [coachingSessions, setCoachingSessions] = useState<CoachingSession[]>([]);
   const [isLoadingProspects, setIsLoadingProspects] = useState(false);
@@ -375,11 +368,6 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     applySaved(list => list.filter(p => p.id !== id));
   };
 
-  const updateBadgeTiers = async (tiers: BadgeTier[]) => {
-    await apiCall('/config/badges', { method: 'PUT', data: { tiers } });
-    setBadgeTiers(tiers);
-  };
-
   // --- SCOPING HELPER ---
   // Prospects carry no group_id, so we resolve group membership through the
   // prospect's agent (agent_id → that user's group_id).
@@ -489,12 +477,12 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   return (
     <DataContext.Provider value={{
-      prospects, users, badgeTiers, events,
+      prospects, users, events,
       isLoadingProspects, isLoadingEvents, isLoadingCoaching,
       eventsError, coachingError, prospectsError, dashboardStatsError, groupStatsError, salesReportsError, mySalesReportError,
       refetchProspects: fetchProspects,
       addProspect, updateProspect, deleteProspect,
-      getProspectsByScope, getGroupProspects, updateBadgeTiers,
+      getProspectsByScope, getGroupProspects,
       addEvent, updateEvent, deleteEvent, getEventsForUser, refetchEvents: fetchEvents,
       coachingSessions, addCoachingSession, updateCoachingSession, deleteCoachingSession,
       joinCoachingSession, markNonAttendees, refetchCoachingSessions: fetchCoachingSessions,

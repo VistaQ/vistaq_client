@@ -67,6 +67,19 @@ describe('PointsHistory', () => {
     await waitFor(() => expect(container.firstChild).not.toBeNull());
   });
 
+  it('shows the level for the total, and how far the next one is', async () => {
+    loginAs('mdrt_stars_agent');
+    server.use(
+      http.get(`${BASE}/agent-points`, () => HttpResponse.json({ ...agentPointsFixture, data: { ...agentPointsFixture.data, total: 2600 } }))
+    );
+    renderWithProviders(<PointsHistory />);
+
+    expect(await screen.findByText('Level 3, Bronze')).toBeInTheDocument();
+    expect(screen.getByText('2,400').parentElement).toHaveTextContent('2,400 points to Silver');
+    expect(screen.getByRole('progressbar', { name: '4% of the way to level 4, Silver' })).toBeInTheDocument();
+    expect(screen.getByRole('listitem', { current: 'step' })).toHaveTextContent('Bronze');
+  });
+
   /** Opens the history of one category: 0 = prospects, 1 = sales, 2 = coaching. */
   async function openHistory(card: number) {
     loginAs('mdrt_stars_agent');

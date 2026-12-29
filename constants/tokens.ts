@@ -25,9 +25,9 @@ export const ITEM_TYPE_STYLES: Record<CalItemType, { dot: string; label: string 
 export const CANCELLED_ITEM_STYLE = { dot: 'rounded-full border-[1.5px] border-destructive', label: 'Cancelled' };
 
 // ---------------------------------------------------------------------------
-// Badge Tier Colors (default fallback — real tiers come from AdminRewards config)
+// Achievement levels on My Points, lowest first. Fixed here: admins can't change them in the app.
 // ---------------------------------------------------------------------------
-export const DEFAULT_BADGE_TIERS = [
+export const BADGE_TIERS = [
   { id: 'b1', name: 'Foundation', level: 1, threshold: 0,     color: 'text-gray-500',   bg: 'bg-gray-100'   },
   { id: 'b2', name: 'Momentum',   level: 2, threshold: 1000,  color: 'text-blue-500',   bg: 'bg-blue-100'   },
   { id: 'b3', name: 'Bronze',     level: 3, threshold: 2500,  color: 'text-amber-700',  bg: 'bg-amber-100'  },

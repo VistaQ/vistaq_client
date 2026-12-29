@@ -57,7 +57,7 @@ Registering returns no token, so `pages/Signup.tsx` requests a code and hands ov
 Two global React Contexts, both defined at the root in `App.tsx`:
 
 - **`AuthContext`** (`context/AuthContext.tsx`) — current user, sign-in/logout/register, user/group CRUD, global notification toast (`showNotification()`). Uses `useNavigate` internally, so every component tree wrapping `AuthProvider` must also be inside a Router.
-- **`DataContext`** (`context/DataContext.tsx`) — prospects, events, coaching sessions, dashboard stats, group stats, badge tiers, point config. Fetches on mount; the `getProspectsByScope(user)` helper enforces role-based data isolation on the frontend (mirrors backend RLS).
+- **`DataContext`** (`context/DataContext.tsx`) — prospects, events, coaching sessions, dashboard stats, group stats, point config. Fetches on mount; the `getProspectsByScope(user)` helper enforces role-based data isolation on the frontend (mirrors backend RLS).
 
 Both contexts read/write `localStorage` for the auth token and cached user object. Session is restored on mount via `GET /auth/me`.
 
@@ -130,7 +130,7 @@ function renderWithProviders(ui: React.ReactElement) {
 | `types.generated.ts` | Auto-generated from `openapi.yaml` — do not edit manually |
 | `index.css` | Colour, type and motion tokens |
 | `components/ui/`, `components/app/` | shadcn/ui components, and VistaQ's shared pieces built from them |
-| `constants/tokens.ts` | App version, calendar item styles and default badge tiers |
+| `constants/tokens.ts` | App version, calendar item styles and the fixed achievement levels |
 | `pages/ProspectDetail.tsx` | One prospect: progress, the next step, contact and history. Only the owning agent or group leader can change it; everyone else, admins included, views it |
 | `utils/prospectFlow.ts` | What a prospect needs next and what each action sends. One action per save, changed fields only: the backend re-stamps dates and awards points from what a save contains |
 | `components/prospects/` | The prospect forms, each in a `FormDialog` |
