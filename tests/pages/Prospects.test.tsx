@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
@@ -142,17 +142,6 @@ describe('Prospects — getStageBadge priority', () => {
   });
 });
 
-describe('Prospects — trainer is view-only', () => {
-  it('trainer sees View buttons, not Edit, for prospects in their group', async () => {
-    loginAs('mdrt_stars_trainer');
-    renderWithProviders(<Prospects />);
-    const row = await findRow('Alice Tan');
-
-    expect(row.getByRole('button', { name: 'View' })).toBeInTheDocument();
-    expect(row.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
-  });
-});
-
 describe('Prospects — search filter', () => {
   it('filters by name in real time', async () => {
     loginAs('admin');
@@ -201,26 +190,6 @@ describe('Prospects — role permissions (extended)', () => {
     await waitFor(() => {
       expect(screen.getByText('Add prospect')).toBeInTheDocument();
     });
-  });
-
-  it('Master Trainer is view-only — sees View buttons, no Edit', async () => {
-    server.use(
-      http.get('/api/prospects', () =>
-        HttpResponse.json({
-          data: [
-            makeProspect({ prospect_name: 'Alice Tan', prospect_phone: '+60111111111' }),
-          ],
-        })
-      )
-    );
-    loginAs('masterTrainer1');
-    renderWithProviders(<Prospects />);
-    await waitFor(() => {
-      expect(screen.getByText('Alice Tan')).toBeInTheDocument();
-    });
-    const viewButtons = screen.getAllByRole('button', { name: /view/i });
-    expect(viewButtons.length).toBeGreaterThan(0);
-    expect(screen.queryByRole('button', { name: /^edit$/i })).toBeNull();
   });
 
   it('Trainer sees prospects list but no Add Prospect and no Export Excel', async () => {
@@ -326,130 +295,99 @@ describe('Prospects — failed load', () => {
   });
 });
 
-describe('Prospects — the prospect dialog', () => {
-  /** Opens one prospect of the signed-in user and records what the page sends to the API. */
-  async function openProspect(as: Parameters<typeof loginAs>[0], overrides: Record<string, any> = {}) {
-    const prospect = makeProspect(overrides);
-    const sent: { method: string; body?: any }[] = [];
-    server.use(
-      http.get('/api/prospects', () => HttpResponse.json({ data: [prospect] })),
-      http.get('/api/prospects/:id', () => HttpResponse.json({ data: prospect })),
-      http.put('/api/prospects/:id', async ({ request }) => { sent.push({ method: 'PUT', body: await request.json() }); return HttpResponse.json({ data: {} }); }),
-      http.delete('/api/prospects/:id', () => { sent.push({ method: 'DELETE' }); return new HttpResponse(null, { status: 204 }); }),
-    );
-    loginAs(as);
-    renderWithProviders(<><Prospects /><ConfirmHost /></>);
-    await userEvent.click((await findRow('Test Person')).getByRole('button'));
-    return { dialog: within(await screen.findByRole('dialog', { name: 'Test Person' })), sent };
-  }
+describe('Prospects — adding one', () => {
+  const Where = () => { const { pathname, search } = useLocation(); return <output aria-label="address">{pathname + search}</output>; };
 
-  const atOutcome = { current_stage: 'appointment', appointment_status: 'done', sales_parts_completed: ['social', 'factFind', 'presentation'] };
-
-  it('unlocks each step in turn and saves the closed sale', async () => {
-    const { dialog, sent } = await openProspect('mdrt_stars_agent');
-    expect(dialog.getByText('Unlocks once the appointment status is Completed')).toBeInTheDocument();
-    expect(dialog.queryByRole('checkbox')).toBeNull();
-
-    fireEvent.change(dialog.getByLabelText('Date'), { target: { value: '2099-05-04' } });
-    fireEvent.change(dialog.getByLabelText('Start'), { target: { value: '14:30' } });
-    await userEvent.type(dialog.getByLabelText('Location'), 'KLCC');
-    await userEvent.selectOptions(dialog.getByLabelText('Status'), 'done');
-    expect(dialog.getByText('Unlocks once all three meeting parts are ticked')).toBeInTheDocument();
-
-    for (const part of ['Social', 'Fact find', 'Presentation']) await userEvent.click(dialog.getByRole('checkbox', { name: part }));
-
-    await userEvent.click(dialog.getByRole('button', { name: 'Successful' }));
-    expect(dialog.getByRole('alert')).toHaveTextContent('Total ACE must be more than RM 0');
-    await userEvent.type(dialog.getByLabelText('ACE amount'), '21000');
-    await userEvent.click(dialog.getByRole('button', { name: 'Successful' }));
-    expect(dialog.getByRole('alert')).toHaveTextContent('Select a product for every entry');
-    await userEvent.selectOptions(dialog.getByLabelText('Product'), 'Takaful Term80');
-    await userEvent.click(dialog.getByRole('button', { name: 'Successful' }));
-    expect(dialog.getByText('Congratulations! You secured a sale of RM 21,000.')).toBeInTheDocument();
-
-    await userEvent.click(dialog.getByRole('button', { name: 'Save and close' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(sent).toEqual([{
-      method: 'PUT',
-      body: {
-        currentStage: 'sales',
-        appointmentStatus: 'done',
-        appointmentLocation: 'KLCC',
-        appointmentDate: '2099-05-04',
-        appointmentStartTime: '14:30',
-        appointmentEndTime: '15:30',
-        salesMeetingStages: ['social', 'factFind', 'presentation'],
-        products: [{ productName: 'Takaful Term80', amount: 21000 }],
-        fullName: 'Test Person',
-        phoneNum: '+601234',
-        salesOutcome: 'successful',
-      },
-    }]);
-  });
-
-  it('does not save a non-successful outcome without a reason', async () => {
-    const { dialog, sent } = await openProspect('mdrt_stars_agent', atOutcome);
-    await userEvent.click(dialog.getByRole('button', { name: 'Non-successful' }));
-    await userEvent.click(dialog.getByRole('button', { name: 'Save and close' }));
-    expect(dialog.getByRole('alert')).toHaveTextContent('Give a reason before you save');
-    expect(sent).toEqual([]);
-
-    await userEvent.selectOptions(dialog.getByLabelText('Reason'), 'Others');
-    await userEvent.type(dialog.getByLabelText('Other reason'), 'Moved abroad');
-    await userEvent.click(dialog.getByRole('button', { name: 'Save and close' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(sent[0].body).toMatchObject({ salesOutcome: 'unsuccessful', unsuccessfulReason: 'Moved abroad' });
-  });
-
-  it('moves the end time along when a start time that has passed is replaced', async () => {
-    const { dialog } = await openProspect('mdrt_stars_agent');
-    fireEvent.change(dialog.getByLabelText('End'), { target: { value: '23:59' } });
-    fireEvent.change(dialog.getByLabelText('Start'), { target: { value: '00:00' } });
-    const start = (dialog.getByLabelText('Start') as HTMLInputElement).value;
-    const [h, m] = start.split(':').map(Number);
-    expect(dialog.getByLabelText('End')).toHaveValue(`${String((h + 1) % 24).padStart(2, '0')}:${String(m).padStart(2, '0')}`);
-  });
-
-  it('asks before deleting', async () => {
-    const { dialog, sent } = await openProspect('mdrt_stars_agent');
-    await userEvent.click(dialog.getByRole('button', { name: 'Delete prospect' }));
-    await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
-    expect(sent).toEqual([]);
-
-    await userEvent.click(dialog.getByRole('button', { name: 'Delete prospect' }));
-    await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete prospect' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(sent).toEqual([{ method: 'DELETE' }]);
-  });
-
-  it.each(['mdrt_stars_trainer', 'masterTrainer1'] as const)('%s can read a prospect but has nothing to change it with', async role => {
-    const { dialog } = await openProspect(role, { ...atOutcome, sales_outcome: 'unsuccessful', unsuccessful_reason: 'Moved abroad' });
-    expect(dialog.getByText('Moved abroad')).toBeInTheDocument();
-    for (const control of ['textbox', 'combobox', 'checkbox', 'spinbutton']) expect(dialog.queryByRole(control)).toBeNull();
-    expect(dialog.queryByRole('button', { name: /delete|save|change outcome/i })).toBeNull();
-  });
-
-  it('checks the contact details, creates the prospect, then moves on to the appointment', async () => {
-    const created: any[] = [];
+  function renderList(sent: unknown[] = []) {
     server.use(http.post('/api/prospects', async ({ request }) => {
-      created.push(await request.json());
-      return HttpResponse.json({ data: makeProspect({ id: 'new1', prospect_name: 'Farah Aziz', prospect_phone: '+60123456789' }) });
+      const body = await request.json() as Record<string, unknown>;
+      sent.push(body);
+      return HttpResponse.json({ data: makeProspect({ id: 'new-1', prospect_name: body.fullName, prospect_phone: body.phoneNum }) }, { status: 201 });
     }));
     loginAs('mdrt_stars_agent');
-    renderWithProviders(<Prospects />);
-    await screen.findByText('Alice Tan');
-    await userEvent.click(screen.getByRole('button', { name: 'Add prospect' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'New prospect' }));
+    renderWithProviders(<><Routes><Route path="/" element={<Prospects />} /><Route path="*" element={null} /></Routes><Where /><ConfirmHost /></>);
+    return sent;
+  }
+  const openForm = async () => {
+    await userEvent.click(await screen.findByRole('button', { name: 'Add prospect' }));
+    return within(await screen.findByRole('dialog'));
+  };
 
-    await userEvent.click(dialog.getByRole('button', { name: 'Save and continue' }));
-    expect(dialog.getByText('Name is required')).toBeInTheDocument();
-    expect(dialog.getByText('Phone is required')).toBeInTheDocument();
-    expect(created).toEqual([]);
+  it('saves with Enter as one request, without an appointment, then leads to booking one', async () => {
+    const sent = renderList();
+    const dialog = await openForm();
 
-    await userEvent.type(dialog.getByLabelText('Full name'), 'Farah Aziz');
-    await userEvent.type(dialog.getByLabelText('Phone number'), '12 345 6789');
-    await userEvent.click(dialog.getByRole('button', { name: 'Save and continue' }));
-    expect(await screen.findByLabelText('Status')).toBeInTheDocument();
-    expect(created).toEqual([{ fullName: 'Farah Aziz', phoneNum: '+60123456789' }]);
+    await userEvent.type(dialog.getByLabelText('Full name'), 'Siti Aminah');
+    await userEvent.type(dialog.getByLabelText('Phone number'), '0123456789{Enter}');
+    expect(await dialog.findByText('Prospect added')).toBeInTheDocument();
+    await userEvent.click(dialog.getByRole('button', { name: 'Book appointment' }));
+
+    expect(sent).toEqual([{ fullName: 'Siti Aminah', phoneNum: '+60123456789' }]);
+    expect(screen.getByLabelText('address')).toHaveTextContent('/prospects/new-1');
+  });
+
+  it('starts an empty form for the next one', async () => {
+    const sent = renderList();
+    const dialog = await openForm();
+    await userEvent.type(dialog.getByLabelText('Full name'), 'Siti Aminah');
+    await userEvent.type(dialog.getByLabelText('Phone number'), '123456789{Enter}');
+
+    await userEvent.click(await dialog.findByRole('button', { name: 'Add another' }));
+
+    expect(dialog.getByLabelText('Full name')).toHaveValue('');
+    expect(dialog.getByLabelText('Full name')).toHaveFocus();
+    expect(sent).toHaveLength(1);
+  });
+
+  it('says what is wrong and sends nothing', async () => {
+    const sent = renderList();
+    const dialog = await openForm();
+    await userEvent.type(dialog.getByLabelText('Phone number'), '012');
+
+    await userEvent.click(dialog.getByRole('button', { name: 'Save' }));
+
+    expect(dialog.getByLabelText('Full name')).toHaveAccessibleDescription('Enter their name.');
+    expect(dialog.getByLabelText('Full name')).toHaveFocus();
+    expect(dialog.getByLabelText('Phone number')).toHaveAccessibleDescription(/Malaysian number/);
+    expect(sent).toEqual([]);
+  });
+
+  it.each([
+    ['the X', () => userEvent.click(screen.getByRole('button', { name: 'Close' }))],
+    ['Escape', () => userEvent.keyboard('{Escape}')],
+    ["the phone's Back button", async () => { window.history.back(); }],
+  ])('asks before %s throws away what was typed', async (_way, close) => {
+    renderList();
+    const dialog = await openForm();
+    await userEvent.type(dialog.getByLabelText('Full name'), 'Siti');
+
+    await close();
+    await userEvent.click(await screen.findByRole('button', { name: 'Keep editing' }));
+    expect(screen.getByLabelText('Full name')).toHaveValue('Siti');
+
+    await close();
+    await userEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('closes an untouched form without asking', async () => {
+    renderList();
+    await openForm();
+
+    await userEvent.keyboard('{Escape}');
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('keeps the stage filter in the address and the searched name out of it', async () => {
+    renderList();
+    await screen.findByRole('button', { name: 'Add prospect' });
+
+    await userEvent.type(await screen.findByLabelText('Search prospects by name or phone'), 'Alice');
+    await userEvent.click(screen.getByRole('button', { name: /^KIV/ }));
+
+    expect(screen.getByLabelText('address')).toHaveTextContent('/?stage=kiv');
+    expect(screen.getByLabelText('Search prospects by name or phone')).toHaveValue('Alice');
   });
 });

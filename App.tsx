@@ -18,6 +18,7 @@ import { ConfirmHost } from '@/components/app/confirm';
 // Only the chunk for the active page is downloaded and parsed.
 const Dashboard = React.lazy(() => import('./pages/Dashboard'));
 const Prospects = React.lazy(() => import('./pages/Prospects'));
+const ProspectDetail = React.lazy(() => import('./pages/ProspectDetail'));
 const Reports = React.lazy(() => import('./pages/Reports'));
 const PointsHistory = React.lazy(() => import('./pages/PointsHistory'));
 const Leaderboard = React.lazy(() => import('./pages/Leaderboard'));
@@ -85,6 +86,7 @@ const App: React.FC = () => {
                       <Route index element={<Navigate to="/dashboard" replace />} />
                       <Route path="dashboard" element={<Dashboard />} />
                       <Route path="prospects" element={<Prospects />} />
+                      <Route path="prospects/:prospectId" element={<ProspectDetail />} />
                       <Route path="events" element={<MyCalendar />} />
                       <Route path="coaching" element={<Coaching />} />
                       <Route path="leaderboard" element={<Leaderboard />} />

@@ -43,7 +43,7 @@ export function buildSchedule(
         end: localDate(p.appointment_date!, p.appointment_end_time ?? p.appointment_start_time, '23:59'),
         hasTime: Boolean(p.appointment_start_time),
         place: p.appointment_location || undefined,
-        to: '/prospects',
+        to: `/prospects/${p.id}`,
       })),
     ...sessions
       .filter(s => s.status !== 'cancelled')

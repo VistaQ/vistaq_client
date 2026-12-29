@@ -77,7 +77,7 @@ Key permission rules applied consistently across the codebase:
 | Admin pages (`/users`, `/admin-groups`, `/admin-rewards`) | ✅ | ❌ | ❌ | ❌ | ❌ |
 | My Sales / My Points | ❌ | ❌ | ❌ | ✅ | ✅ |
 
-`isViewOnly` in `ProspectCard.tsx` currently marks Admin as view-only for prospects (line 130). This is intentional — admin oversight happens through other pages, not the prospect card.
+Admins only view prospects (decided 2026-12-29). The backend refuses their edits. It would accept a delete, but the page doesn't offer one.
 
 Route guards: `ProtectedRoute` (requires auth) and `AdminRoute` (requires `ADMIN` role) in `components/`.
 
@@ -129,7 +129,9 @@ function renderWithProviders(ui: React.ReactElement) {
 | `index.css` | Colour, type and motion tokens |
 | `components/ui/`, `components/app/` | shadcn/ui components, and VistaQ's shared pieces built from them |
 | `constants/tokens.ts` | App version, calendar item styles and default badge tiers |
-| `components/ProspectCard.tsx` | Full prospect add/edit/view modal — owns all stage logic |
+| `pages/ProspectDetail.tsx` | One prospect: progress, the next step, contact and history. Only the owning agent or group leader can change it; everyone else, admins included, views it |
+| `utils/prospectFlow.ts` | What a prospect needs next and what each action sends. One action per save, changed fields only: the backend re-stamps dates and awards points from what a save contains |
+| `components/prospects/` | The prospect forms, each in a `FormDialog` |
 | `components/Layout.tsx` | Sidebar, phone tabs, and which nav items each role sees |
 | `utils/roleUtils.ts` | Role helper functions |
 

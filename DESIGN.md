@@ -23,7 +23,9 @@ Built with Tailwind CSS v4 and shadcn/ui (Radix, `components.json`). Tokens live
 | Nothing to show | `EmptyState` |
 | "Are you sure?" | `await confirm({ title, action, destructive })` |
 | Result of an action | `showNotification()`, or `toast` from `sonner` |
-| Pop-up task | `Dialog` with `DialogHeader`, `DialogBody`, `DialogFooter` |
+| Pop-up form | `FormDialog`: Enter saves, and every way of closing it asks before typed text is lost |
+| Other pop-up task | `Dialog` with `DialogHeader`, `DialogBody`, `DialogFooter` |
+| One choice out of two to five, with room to explain each | `ChoiceList` |
 | Choice in a form | `NativeSelect`, which opens the phone's own picker |
 | Label, control, hint and error | `Field`, `FieldLabel`, `FieldDescription`, `FieldError` |
 

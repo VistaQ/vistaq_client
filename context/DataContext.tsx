@@ -1,6 +1,6 @@
 
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
-import { Prospect, User, UserRole, BadgeTier, Event, CoachingSession, CoachingSessionCreateBody, CoachingSessionUpdateBody, Group, DashboardStats, GroupStats, SalesReport } from '../types';
+import { Prospect, ProspectCreateBody, ProspectUpdateBody, User, UserRole, BadgeTier, Event, CoachingSession, CoachingSessionCreateBody, CoachingSessionUpdateBody, Group, DashboardStats, GroupStats, SalesReport } from '../types';
 import { apiCall } from '../services/apiClient';
 import { toLocalISO } from '../utils/dateUtils';
 
@@ -9,8 +9,8 @@ interface DataContextType {
   users: User[]; // tenant user list — for mapping agent_id → group_id
   badgeTiers: BadgeTier[];
   events: Event[];
-  addProspect: (p: Partial<Prospect>) => Promise<Prospect>;
-  updateProspect: (id: string, updates: Partial<Prospect>) => Promise<void>;
+  addProspect: (body: ProspectCreateBody) => Promise<Prospect>;
+  updateProspect: (id: string, updates: ProspectUpdateBody) => Promise<Prospect>;
   importProspects: (newData: Prospect[]) => Promise<void>;
   getProspectsByScope: (user: User) => Prospect[];
   getGroupProspects: (groupId: string) => Prospect[];
@@ -349,38 +349,26 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
   }, [authToken]);
 
-  const addProspect = async (data: Partial<Prospect>) => {
-    const payload: Record<string, any> = {
-      fullName: data.prospect_name || '',
-    };
-    if (data.prospect_email) payload.email = data.prospect_email;
-    if (data.prospect_phone) payload.phoneNum = data.prospect_phone;
-
-    try {
-      const res = await apiCall('/prospects', { method: 'POST', data: payload });
-      const created: Prospect = res.data;
-      await fetchProspects();
-      return created;
-    } catch (e) {
-      throw e;
-    }
+  // The API answers a save with the whole prospect, so the list is updated from that. A list that
+  // was still loading may have been read before the save, so it is loaded again.
+  const applySaved = (change: (list: Prospect[]) => Prospect[]) => {
+    setProspects(change);
+    if (isLoadingProspects) fetchProspects();
   };
 
-  const updateProspect = async (id: string, updates: Partial<Prospect>) => {
-    // Snapshot current prospect before the API call for transition detection
-    const current = prospects.find(p => p.id === id);
+  const addProspect = async (data: ProspectCreateBody): Promise<Prospect> => {
+    const res = await apiCall('/prospects', { method: 'POST', data });
+    const created: Prospect = res.data;
+    applySaved(list => [created, ...list.filter(p => p.id !== created.id)]);
+    return created;
+  };
 
-    try {
-      await apiCall(`/prospects/${id}`, {
-        method: 'PUT',
-        data: updates
-      });
-
-
-      await fetchProspects();
-    } catch (e) {
-      throw e;
-    }
+  /** Send one action and only the fields it changes. `utils/prospectFlow.ts` explains why and builds the body. */
+  const updateProspect = async (id: string, updates: ProspectUpdateBody): Promise<Prospect> => {
+    const res = await apiCall(`/prospects/${id}`, { method: 'PUT', data: updates });
+    const updated: Prospect = res.data;
+    applySaved(list => list.map(p => (p.id === id ? updated : p)));
+    return updated;
   };
 
   const importProspects = async (importedData: Prospect[]) => {
@@ -404,13 +392,8 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   const deleteProspect = async (id: string) => {
-    try {
-      await apiCall(`/prospects/${id}`, { method: 'DELETE' });
-
-      await fetchProspects();
-    } catch (e) {
-      throw e;
-    }
+    await apiCall(`/prospects/${id}`, { method: 'DELETE' });
+    applySaved(list => list.filter(p => p.id !== id));
   };
 
   const updateBadgeTiers = async (tiers: BadgeTier[]) => {

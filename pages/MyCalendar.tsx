@@ -244,6 +244,8 @@ const ItemDetails: React.FC<ItemDetailsProps> = ({ item, onEdit, onDelete, group
                     </Button>
                 )}
 
+                {prospect && <Button asChild className="w-full"><Link to={`/prospects/${prospect.id}`}>Open prospect</Link></Button>}
+
                 {evt?.description && <p className="leading-relaxed whitespace-pre-line text-muted-foreground wrap-break-word">{evt.description}</p>}
 
                 <div className="flex flex-wrap gap-2">

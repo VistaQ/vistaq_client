@@ -62,4 +62,10 @@ describe('dayLabel', () => {
     expect(dayLabel(new Date(2026, 11, 30, 1, 0), NOW)).toBe('Tomorrow');
     expect(dayLabel(new Date(2027, 0, 1, 9, 0), NOW)).toMatch(/1 Jan/);
   });
+
+  it("leads from an appointment to that prospect's page", () => {
+    const prospect = { id: 'p7', prospect_name: 'Siti', appointment_status: 'scheduled', appointment_date: '2026-03-05', appointment_start_time: '14:00' } as unknown as Prospect;
+
+    expect(buildSchedule({ appointments: [prospect] }, new Date('2026-03-05T09:00:00'))[0].to).toBe('/prospects/p7');
+  });
 });

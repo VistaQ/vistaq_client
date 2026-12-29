@@ -26,6 +26,17 @@ const allGroups = Object.values(td.groups).map((g: any) => ({
 
 const allProspects = (td as any).prospects ?? [];
 
+/** The API answers a save with the whole prospect: camelCase going in, snake_case coming back. */
+export const savedProspect = (before: Record<string, any>, body: Record<string, any>) => {
+  const columns: Record<string, string> = {
+    fullName: 'prospect_name', phoneNum: 'prospect_phone', email: 'prospect_email', currentStage: 'current_stage',
+    appointmentDate: 'appointment_date', appointmentStartTime: 'appointment_start_time', appointmentEndTime: 'appointment_end_time',
+    appointmentLocation: 'appointment_location', appointmentStatus: 'appointment_status', salesMeetingStages: 'sales_parts_completed',
+    products: 'products_sold', salesOutcome: 'sales_outcome', unsuccessfulReason: 'unsuccessful_reason',
+  };
+  return { ...before, ...Object.fromEntries(Object.entries(body).map(([key, value]) => [columns[key], value])) };
+};
+
 // Attach trainer managed_group_ids based on the test data structure
 export const trainerGroupMap: Record<string, string[]> = {
   [td.users.mdrt_stars_trainer.id]: [td.groups.mdrt_stars.id],
@@ -225,12 +236,12 @@ export const handlers = [
 
   http.post(`${BASE}/prospects`, async ({ request }) => {
     const body = await request.json() as any;
-    return HttpResponse.json({ data: { id: 'new-prospect-id', ...body } });
+    return HttpResponse.json({ data: savedProspect({ id: 'new-prospect-id', agent_id: getCurrentUser(request)?.id, current_stage: 'prospect' }, body) }, { status: 201 });
   }),
 
-  http.put(`${BASE}/prospects/:id`, async ({ request }) => {
+  http.put(`${BASE}/prospects/:id`, async ({ request, params }) => {
     const body = await request.json() as any;
-    return HttpResponse.json({ data: body });
+    return HttpResponse.json({ data: savedProspect(allProspects.find((p: any) => p.id === params.id) ?? { id: params.id }, body) });
   }),
 
   http.delete(`${BASE}/prospects/:id`, () => new HttpResponse(null, { status: 204 })),
