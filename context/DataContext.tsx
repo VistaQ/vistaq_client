@@ -47,7 +47,6 @@ interface DataContextType {
   coachingSessions: CoachingSession[];
   addCoachingSession: (session: CoachingSessionCreateBody) => Promise<void>;
   updateCoachingSession: (id: string, updates: CoachingSessionUpdateBody) => Promise<void>;
-  deleteCoachingSession: (id: string) => Promise<void>;
   joinCoachingSession: (sessionId: string) => Promise<void>;
   markNonAttendees: (sessionId: string) => Promise<void>;
   refetchCoachingSessions: () => Promise<void>;
@@ -460,11 +459,6 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     await fetchCoachingSessions();
   };
 
-  const deleteCoachingSession = async (id: string) => {
-    await apiCall(`/coaching-sessions/${id}`, { method: 'DELETE' });
-    await fetchCoachingSessions();
-  };
-
   const joinCoachingSession = async (sessionId: string) => {
     await apiCall(`/coaching-sessions/${sessionId}/join`, { method: 'POST' });
     await fetchCoachingSessions();
@@ -484,7 +478,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       addProspect, updateProspect, deleteProspect,
       getProspectsByScope, getGroupProspects,
       addEvent, updateEvent, deleteEvent, getEventsForUser, refetchEvents: fetchEvents,
-      coachingSessions, addCoachingSession, updateCoachingSession, deleteCoachingSession,
+      coachingSessions, addCoachingSession, updateCoachingSession,
       joinCoachingSession, markNonAttendees, refetchCoachingSessions: fetchCoachingSessions,
       dashboardStats, groupStats, isLoadingDashboardStats,
       refetchDashboardStats: fetchDashboardStats, refetchGroupStats: fetchGroupStats,

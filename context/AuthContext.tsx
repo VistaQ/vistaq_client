@@ -27,7 +27,6 @@ interface AuthContextType {
   reactivateUser: (id: string) => Promise<void>;
   addGroup: (name: string, leaderId: string | undefined, trainerIds: string[], memberIds: string[]) => Promise<void>;
   updateGroup: (groupId: string, name: string, leaderId: string | undefined, trainerIds: string[], memberIds: string[]) => Promise<void>;
-  deleteGroup: (groupId: string) => Promise<void>;
   notification: Notification | null;
   showNotification: (title: string, message: string, type?: 'success' | 'error' | 'info') => void;
   closeNotification: () => void;
@@ -318,17 +317,12 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     showNotification("Group Updated", `Group configuration for "${name}" has been saved.`, "success");
   };
 
-  const deleteGroup = async (groupId: string) => {
-    await apiCall(`/groups/${groupId}`, { method: 'DELETE' });
-    showNotification("Group Deleted", "The group has been disbanded.", "info");
-  };
-
   return (
     <AuthContext.Provider value={{
       currentUser, requestLoginCode, verifyLoginCode, register, logout, isAuthenticated: !!currentUser,
       refreshCurrentUser, updateProfile,
       addUser, updateUser, deleteUser, deactivateUser, reactivateUser,
-      addGroup, updateGroup, deleteGroup,
+      addGroup, updateGroup,
       notification, showNotification, closeNotification,
       sessionModalState, extendSession, sessionExpiredRedirect,
     }}>

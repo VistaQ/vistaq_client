@@ -170,8 +170,6 @@ export const handlers = [
     return HttpResponse.json({ data: body });
   }),
 
-  http.delete(`${BASE}/groups/:groupId`, () => new HttpResponse(null, { status: 204 })),
-
   // ─── Group stats ───
   http.get(`${BASE}/groups/stats`, ({ request }) => {
     const user = getCurrentUser(request);
@@ -217,7 +215,6 @@ export const handlers = [
   http.get(`${BASE}/coaching-sessions`, () => HttpResponse.json({ data: [] })),
   http.post(`${BASE}/coaching-sessions`, () => HttpResponse.json({ data: { id: 'new-session-id' } }, { status: 201 })),
   http.put(`${BASE}/coaching-sessions/:id`, () => HttpResponse.json({ data: {} })),
-  http.delete(`${BASE}/coaching-sessions/:id`, () => HttpResponse.json({ success: true })),
   http.post(`${BASE}/coaching-sessions/:id/join`, () => HttpResponse.json({ data: {} })),
   http.post(`${BASE}/coaching-sessions/:id/mark-non-attendees`, () => HttpResponse.json({ success: true })),
 
