@@ -45,7 +45,6 @@ export type Event = components['schemas']['EventObject'] & {
   groupNames?: string[];  // derived display names for groupIds
   // Fields pending backend addition to openapi spec
   created_by_name?: string | null;
-  archived?: boolean;
 };
 
 // ─── Request body types (compiler-enforced payloads) ────────────────────────
