@@ -250,7 +250,7 @@ const Prospects: React.FC = () => {
           <div className="flex items-center gap-2">
             <SearchInput label="Search prospects by name or phone" placeholder={isPhone ? 'Search' : 'Search name or phone'} value={searchTerm} onChange={e => setSearchTerm(e.target.value)} className="min-w-0 flex-1 md:max-w-sm" />
             {isPhone ? (
-              <NativeSelect aria-label="Filter by stage" className="w-40 shrink-0" value={stageFilter} onChange={e => setStageFilter(e.target.value as StageFilter)}>
+              <NativeSelect aria-label="Filter by stage" className="w-44 shrink-0" value={stageFilter} onChange={e => setStageFilter(e.target.value as StageFilter)}>
                 {stages.map(s => <NativeSelectOption key={s.value} value={s.value}>{s.value === 'all' ? 'All stages' : s.label} ({s.count})</NativeSelectOption>)}
               </NativeSelect>
             ) : (
