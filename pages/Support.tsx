@@ -26,8 +26,8 @@ const ADMIN_FAQS = [
         answer: 'Navigate to Group Management from the sidebar. You can create a new group, assign a group leader, and add or remove members. Group assignments determine what data each agent and trainer can see.',
     },
     {
-        question: 'How do I configure the points and badge system?',
-        answer: 'Go to Rewards Config from the sidebar. From there you can set point values for each activity type (prospects, coaching, sales), and configure badge tier names, thresholds, and colours.',
+        question: 'How do I change how many points each activity earns?',
+        answer: 'Go to Rewards Config from the sidebar. Change the points for each prospect, coaching or sales activity, then click "Save points". The levels on My Points, and the points each one needs, are fixed and can\'t be changed in the app.',
     },
     {
         question: 'How do users sign in?',
