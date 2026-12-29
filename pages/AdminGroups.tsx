@@ -234,7 +234,7 @@ const AdminGroups: React.FC = () => {
 
       {/* Create/Edit Modal */}
       {isModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-label={editingGroup ? 'Edit Group Assignment' : 'Create New Group'}>
+          <div className="fixed inset-0 !mt-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-label={editingGroup ? 'Edit Group Assignment' : 'Create New Group'}>
               <div className="bg-white rounded-xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col animate-in fade-in zoom-in duration-200">
                   <div className="px-6 py-4 bg-blue-600 flex justify-between items-center">
                       <h3 className="font-semibold text-white text-lg">{editingGroup ? 'Edit Group Assignment' : 'Create New Group'}</h3>
