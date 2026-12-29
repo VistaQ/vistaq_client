@@ -192,6 +192,19 @@ describe('Prospects — role permissions (extended)', () => {
     });
   });
 
+  it('Trainer sees every prospect the server sends, which has already limited them to the managed groups', async () => {
+    const trainer = loginAs('mdrt_stars_trainer');
+    // The real sign-in answer doesn't say which groups a trainer manages.
+    localStorage.setItem('authUser', JSON.stringify({ ...trainer, managed_group_ids: undefined, managedGroupIds: [] }));
+    server.use(
+      http.get('/api/auth/me', () => HttpResponse.json({ success: true, data: { ...trainer, managed_group_ids: undefined, managedGroupIds: undefined } })),
+      http.get('/api/prospects', () => HttpResponse.json({ data: [makeProspect({})] })),
+    );
+    renderWithProviders(<Prospects />);
+
+    expect(await screen.findByRole('link', { name: 'Test Person' })).toBeInTheDocument();
+  });
+
   it('Trainer sees prospects list but no Add Prospect and no Export Excel', async () => {
     // Export Excel is guarded by (isAdmin || canAddProspect); trainer is neither.
     loginAs('mdrt_stars_trainer');

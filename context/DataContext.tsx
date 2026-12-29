@@ -411,26 +411,13 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   // --- MAIN SCOPE FUNCTION ---
   const getProspectsByScope = (user: User): Prospect[] => {
-    // 1. Admin & Master Trainer (View All)
-    if (user.role === UserRole.ADMIN || user.role === UserRole.MASTER_TRAINER) {
+    // 1. Management sees everything the server sends. It already limits a trainer to the groups they
+    //    manage, and the signed-in user's record doesn't list those groups, so there is nothing to filter by here.
+    if (user.role === UserRole.ADMIN || user.role === UserRole.MASTER_TRAINER || user.role === UserRole.TRAINER) {
       return prospects;
     }
 
-    // 2. Trainer — only prospects whose agent belongs to a group the trainer manages.
-    //    This keeps the prospect funnel aligned with the trainer's managed-group ETL
-    //    scope. Defensive: if the tenant user list hasn't loaded yet we return the
-    //    server-provided set rather than briefly filtering everything out.
-    if (user.role === UserRole.TRAINER) {
-      if (users.length === 0) return prospects;
-      const groupByAgent = new Map(users.map(u => [u.id, u.group_id]));
-      const managed = new Set(user.managedGroupIds ?? []);
-      return prospects.filter(p => {
-        const gid = groupByAgent.get(p.agent_id);
-        return gid != null && managed.has(gid);
-      });
-    }
-
-    // 3. Group Leader & Agent (Own Only)
+    // 2. Group Leader & Agent (Own Only)
     return prospects.filter(p => p.agent_id === user.id);
   };
 
