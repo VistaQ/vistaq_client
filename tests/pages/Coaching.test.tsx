@@ -270,7 +270,9 @@ describe('Coaching: managing sessions', () => {
     await userEvent.click(form.getByRole('radio', { name: 'Group coaching' }));
     await userEvent.type(form.getByLabelText('Title'), 'Closing clinic');
     fireEvent.change(form.getByLabelText('Date'), { target: { value: '2031-01-05' } });
-    expect(form.getByRole('button', { name: 'Create session' })).toBeDisabled();
+    await userEvent.click(form.getByRole('button', { name: 'Create session' }));
+    expect(form.getByText('Choose at least one group.')).toBeInTheDocument();
+    expect(bodies).toEqual([]);
     await userEvent.click(await form.findByRole('checkbox', { name: 'Beta' }));
     await userEvent.click(form.getByRole('button', { name: 'Create session' }));
 

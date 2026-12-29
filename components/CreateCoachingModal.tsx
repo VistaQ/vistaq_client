@@ -2,19 +2,16 @@ import React, { useState, useCallback, useId } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
 import { UserRole, CoachingType, TrainingMode, CoachingSession, CoachingSessionCreateBody, CoachingSessionUpdateBody, Group, User, COACHING_TYPE_LABELS, TRAINING_MODE_LABELS } from '../types';
-import { TriangleAlert } from 'lucide-react';
 import { toast } from 'sonner';
 import { useCalendarConflicts, checkConflict } from '../hooks/useCalendarConflicts';
 import { toLocalISO } from '../utils/dateUtils';
-import { Alert, AlertTitle } from '@/components/ui/alert';
-import { Button } from '@/components/ui/button';
+import { formChanged } from '../utils/formChanged';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Field, FieldContent, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
-import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
+import { FormDialog } from '@/components/app/FormDialog';
 import { SearchInput } from '@/components/app/SearchInput';
 import { cn } from '@/lib/utils';
 
@@ -47,6 +44,8 @@ const SESSION_TYPE_OPTIONS: { value: FrontendType; label: string; description: s
     { value: 'seminar', label: 'Seminar', description: 'For groups, agents or both.' },
 ];
 
+type FormErrors = Partial<Record<'title' | 'date' | 'start' | 'end' | 'link' | 'participants', string>>;
+
 // ─── Component ────────────────────────────────────────────────────────────────
 const CreateCoachingModal: React.FC<CreateCoachingModalProps> = ({ onClose, onCloseAutoFocus, editSession, groups, users }) => {
     const { currentUser } = useAuth();
@@ -77,7 +76,6 @@ const CreateCoachingModal: React.FC<CreateCoachingModalProps> = ({ onClose, onCl
     const [description, setDescription] = useState(editSession?.description || '');
     const [trainingMode, setTrainingMode] = useState<TrainingMode>(editSession?.training_mode || 'online');
     const [link, setLink] = useState(editSession?.link || '');
-    const [linkError, setLinkError] = useState('');
 
     // ── Date / time fields ────────────────────────────────────────────────────
     const [startDate, setStartDate] = useState(editSession?.start_date ? toLocalDate(editSession.start_date) : '');
@@ -98,6 +96,11 @@ const CreateCoachingModal: React.FC<CreateCoachingModalProps> = ({ onClose, onCl
 
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [error, setError] = useState('');
+    const [errors, setErrors] = useState<FormErrors>({});
+    const fixed = (key: keyof FormErrors) => setErrors(prev => ({ ...prev, [key]: undefined }));
+
+    const values = { sessionType, title, description, trainingMode, link, startDate, startTime, endTime, selectedGroupIds, selectedAgentIds, groupMode, peerMode };
+    const [initial] = useState(values);
 
     // ── Derived data ──────────────────────────────────────────────────────────
     const availableGroups = React.useMemo(() => {
@@ -122,11 +125,15 @@ const CreateCoachingModal: React.FC<CreateCoachingModalProps> = ({ onClose, onCl
     // Trainers with several groups always pick from a list, so what they pick is what is sent.
     const picksGroups = groupMode === 'specific' || (isTrainer && availableGroups.length !== 1);
 
-    const toggleGroup = (id: string) =>
+    const toggleGroup = (id: string) => {
         setSelectedGroupIds(prev => prev.includes(id) ? prev.filter(g => g !== id) : [...prev, id]);
+        fixed('participants');
+    };
 
-    const toggleAgent = (id: string) =>
+    const toggleAgent = (id: string) => {
         setSelectedAgentIds(prev => prev.includes(id) ? prev.filter(a => a !== id) : [...prev, id]);
+        fixed('participants');
+    };
 
     // ── URL validation ────────────────────────────────────────────────────────
     const isValidUrl = (value: string): boolean => {
@@ -139,13 +146,7 @@ const CreateCoachingModal: React.FC<CreateCoachingModalProps> = ({ onClose, onCl
         }
     };
 
-    const validateLink = (value: string) => {
-        if (value && !isValidUrl(value)) {
-            setLinkError('Please enter a valid URL starting with https:// or http://');
-        } else {
-            setLinkError('');
-        }
-    };
+    const linkErrorFor = (value: string) => (isValidUrl(value) ? undefined : 'Please enter a valid URL starting with https:// or http://');
 
     // ── Session type change ───────────────────────────────────────────────────
     const handleTypeChange = useCallback((type: FrontendType) => {
@@ -153,13 +154,16 @@ const CreateCoachingModal: React.FC<CreateCoachingModalProps> = ({ onClose, onCl
         setSelectedGroupIds([]);
         setSelectedAgentIds([]);
         setGroupMode('all');
+        fixed('participants');
     }, []);
 
     // ── Auto end-time on start-time change ───────────────────────────────────
     const handleStartTimeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const val = e.target.value;
         setStartTime(val);
+        fixed('start');
         if (val) {
+            fixed('end');
             const [h, m] = val.split(':').map(Number);
             const endH = (h + 1) % 24;
             setEndTime(`${String(endH).padStart(2, '0')}:${String(m).padStart(2, '0')}`);
@@ -167,13 +171,19 @@ const CreateCoachingModal: React.FC<CreateCoachingModalProps> = ({ onClose, onCl
     };
 
     // ── Submit ────────────────────────────────────────────────────────────────
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!title || !startDate || !startTime || !endTime) return;
-
-        // URL validation
-        if (link && !isValidUrl(link)) {
-            setLinkError('Please enter a valid URL starting with https:// or http://');
+    const handleSubmit = async () => {
+        const found: FormErrors = {
+            title: title ? undefined : 'Enter a title.',
+            date: startDate ? undefined : 'Choose a date.',
+            start: startTime ? undefined : 'Choose a start time.',
+            end: endTime ? undefined : 'Choose an end time.',
+            link: linkErrorFor(link),
+            participants: missingParticipants,
+        };
+        setErrors(found);
+        const first = (Object.keys(found) as (keyof FormErrors)[]).find(key => found[key]);
+        if (first) {
+            document.getElementById(id(first))?.focus();
             return;
         }
 
@@ -246,156 +256,144 @@ const CreateCoachingModal: React.FC<CreateCoachingModalProps> = ({ onClose, onCl
         }
     };
 
-    // ── Validation for submit button ──────────────────────────────────────────
-    const participantsValid = isGroupLeader
-        ? true // group leaders can submit with no selection (defaults to all)
-        : sessionType === 'individual_coaching'
-        ? selectedAgentIds.length > 0
-        : sessionType === 'group_coaching'
-        ? (!picksGroups || selectedGroupIds.length > 0)
-        : (selectedGroupIds.length > 0 || selectedAgentIds.length > 0); // seminar
-
-    const isDisabled = isSubmitting || !title || !startDate || !startTime || !endTime
-        || !!linkError || !participantsValid;
+    // ── Who still has to be chosen ────────────────────────────────────────────
+    // Group leaders can leave everyone unticked, which invites their whole group.
+    const missingParticipants = isGroupLeader ? undefined
+        : sessionType === 'individual_coaching' ? (selectedAgentIds.length > 0 ? undefined : 'Choose at least one agent.')
+        : sessionType === 'group_coaching' ? (!picksGroups || selectedGroupIds.length > 0 ? undefined : 'Choose at least one group.')
+        : selectedGroupIds.length > 0 || selectedAgentIds.length > 0 ? undefined : 'Choose at least one group or agent.';
 
     const formId = useId();
     const id = (name: string) => `${formId}-${name}`;
     const kind = isGroupLeader ? 'peer circle meeting' : 'session';
     const titleExample = isGroupLeader ? 'Monthly peer circle' : SESSION_TYPE_OPTIONS.find(o => o.value === sessionType)?.label;
 
-    const changeMode = (mode: TrainingMode) => { setTrainingMode(mode); setLink(''); setLinkError(''); };
+    const changeMode = (mode: TrainingMode) => { setTrainingMode(mode); setLink(''); fixed('link'); };
+    const invalid = (key: keyof FormErrors) => ({
+        id: id(key),
+        'aria-invalid': errors[key] ? true : undefined,
+        'aria-describedby': errors[key] ? id(`${key}-error`) : undefined,
+    });
+    const errorFor = (key: keyof FormErrors) => <FieldError id={id(`${key}-error`)}>{errors[key]}</FieldError>;
 
     return (
-        <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
-            {/* Only Cancel and the close button leave the form, so a stray click or key can't lose what was typed. */}
-            <DialogContent className="sm:max-w-xl" onInteractOutside={e => e.preventDefault()} onEscapeKeyDown={e => e.preventDefault()} onCloseAutoFocus={onCloseAutoFocus}>
-                <DialogHeader>
-                    <DialogTitle>{editSession ? `Edit ${kind}` : `Create ${kind}`}</DialogTitle>
-                    <DialogDescription>{editSession ? 'Change the details of this session.' : 'Schedule a new session for your agents.'}</DialogDescription>
-                </DialogHeader>
+        <FormDialog
+            title={editSession ? `Edit ${kind}` : `Create ${kind}`}
+            description={editSession ? 'Change the details of this session.' : 'Schedule a new session for your agents.'}
+            className="sm:max-w-xl"
+            dirty={formChanged(initial, values)}
+            saving={isSubmitting}
+            error={error}
+            submitLabel={editSession ? 'Save changes' : `Create ${kind}`}
+            onSubmit={handleSubmit}
+            onClose={onClose}
+            onCloseAutoFocus={onCloseAutoFocus}
+        >
+            {!isGroupLeader && (
+                <FieldSet>
+                    <FieldLegend variant="label">Session type</FieldLegend>
+                    <RadioGroup value={sessionType} onValueChange={v => handleTypeChange(v as FrontendType)} className="gap-3">
+                        {SESSION_TYPE_OPTIONS.map(o => (
+                            <Choice key={o.value} id={id(o.value)} value={o.value} label={o.label}>{o.description}</Choice>
+                        ))}
+                    </RadioGroup>
+                </FieldSet>
+            )}
 
-                <DialogBody>
-                    <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-6">
-                        {!isGroupLeader && (
-                            <FieldSet>
-                                <FieldLegend variant="label">Session type</FieldLegend>
-                                <RadioGroup value={sessionType} onValueChange={v => handleTypeChange(v as FrontendType)} className="gap-3">
-                                    {SESSION_TYPE_OPTIONS.map(o => (
-                                        <Choice key={o.value} id={id(o.value)} value={o.value} label={o.label}>{o.description}</Choice>
-                                    ))}
-                                </RadioGroup>
-                            </FieldSet>
+            <Field>
+                <FieldLabel htmlFor={id('title')}>Title</FieldLabel>
+                <Input {...invalid('title')} required value={title} onChange={e => { setTitle(e.target.value); fixed('title'); }} placeholder={`e.g. ${titleExample}, April 2026`} />
+                {errorFor('title')}
+            </Field>
+
+            <Field>
+                <FieldLabel htmlFor={id('description')}>Description <Optional /></FieldLabel>
+                <Textarea id={id('description')} rows={3} value={description} onChange={e => setDescription(e.target.value)} placeholder="Objectives or agenda" />
+            </Field>
+
+            <div className="grid grid-cols-2 items-start gap-3 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)]">
+                <Field className="col-span-2 sm:col-span-1">
+                    <FieldLabel htmlFor={id('date')}>Date</FieldLabel>
+                    <Input {...invalid('date')} type="date" required value={startDate} onChange={e => { setStartDate(e.target.value); fixed('date'); }} />
+                    {errorFor('date')}
+                </Field>
+                <Field>
+                    <FieldLabel htmlFor={id('start')}>Start time</FieldLabel>
+                    <Input {...invalid('start')} type="time" required value={startTime} onChange={handleStartTimeChange} />
+                    {errorFor('start')}
+                </Field>
+                <Field>
+                    <FieldLabel htmlFor={id('end')}>End time</FieldLabel>
+                    <Input {...invalid('end')} type="time" required value={endTime} onChange={e => { setEndTime(e.target.value); fixed('end'); }} />
+                    {errorFor('end')}
+                </Field>
+            </div>
+
+            <FieldSet>
+                <FieldLegend variant="label">Training mode</FieldLegend>
+                <RadioGroup value={trainingMode} onValueChange={v => changeMode(v as TrainingMode)} className="flex flex-wrap gap-x-6 gap-y-3">
+                    <Choice id={id('online')} value="online" label="Online" className="w-auto" />
+                    <Choice id={id('face')} value="face_to_face" label="Face to face" className="w-auto" />
+                </RadioGroup>
+                <Field data-invalid={errors.link ? true : undefined}>
+                    <FieldLabel htmlFor={id('link')}>{trainingMode === 'online' ? 'Meeting URL' : 'Google Maps or Waze link'} <Optional /></FieldLabel>
+                    <Input
+                        {...invalid('link')}
+                        type="url"
+                        value={link}
+                        onChange={e => { setLink(e.target.value); fixed('link'); }}
+                        onBlur={e => { const link = linkErrorFor(e.target.value); setErrors(prev => ({ ...prev, link })); }}
+                        placeholder={trainingMode === 'online' ? 'https://meet.google.com/...' : 'https://maps.google.com/...'}
+                    />
+                    {errorFor('link')}
+                </Field>
+            </FieldSet>
+
+            <FieldSet id={id('participants')} tabIndex={-1} className="outline-none" aria-describedby={errors.participants ? id('participants-error') : undefined}>
+                <FieldLegend variant="label">Participants</FieldLegend>
+                {errorFor('participants')}
+
+                {/* Group leader: a peer circle of agents from their own group */}
+                {isGroupLeader && (
+                    <>
+                        <RadioGroup value={peerMode} onValueChange={v => { setPeerMode(v as 'all' | 'specific'); if (v === 'all') setSelectedAgentIds([]); }} className="gap-3">
+                            <Choice id={id('peer-all')} value="all" label="All my agents">{count(availableAgents.length, 'agent')} in your group will be invited.</Choice>
+                            <Choice id={id('peer-some')} value="specific" label="Specific agents" />
+                        </RadioGroup>
+                        {peerMode === 'specific' && (
+                            <AgentChecklist agents={availableAgents} selected={selectedAgentIds} onToggle={toggleAgent} hint={`With no one selected, all ${count(availableAgents.length, 'agent')} are invited.`} />
                         )}
-
-                        <Field>
-                            <FieldLabel htmlFor={id('title')}>Title</FieldLabel>
-                            <Input id={id('title')} required value={title} onChange={e => setTitle(e.target.value)} placeholder={`e.g. ${titleExample}, April 2026`} />
-                        </Field>
-
-                        <Field>
-                            <FieldLabel htmlFor={id('description')}>Description <Optional /></FieldLabel>
-                            <Textarea id={id('description')} rows={3} value={description} onChange={e => setDescription(e.target.value)} placeholder="Objectives or agenda" />
-                        </Field>
-
-                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)]">
-                            <Field className="col-span-2 sm:col-span-1">
-                                <FieldLabel htmlFor={id('date')}>Date</FieldLabel>
-                                <Input id={id('date')} type="date" required value={startDate} onChange={e => setStartDate(e.target.value)} />
-                            </Field>
-                            <Field>
-                                <FieldLabel htmlFor={id('start')}>Start time</FieldLabel>
-                                <Input id={id('start')} type="time" required value={startTime} onChange={handleStartTimeChange} />
-                            </Field>
-                            <Field>
-                                <FieldLabel htmlFor={id('end')}>End time</FieldLabel>
-                                <Input id={id('end')} type="time" required value={endTime} onChange={e => setEndTime(e.target.value)} />
-                            </Field>
-                        </div>
-
-                        <FieldSet>
-                            <FieldLegend variant="label">Training mode</FieldLegend>
-                            <RadioGroup value={trainingMode} onValueChange={v => changeMode(v as TrainingMode)} className="flex flex-wrap gap-x-6 gap-y-3">
-                                <Choice id={id('online')} value="online" label="Online" className="w-auto" />
-                                <Choice id={id('face')} value="face_to_face" label="Face to face" className="w-auto" />
-                            </RadioGroup>
-                            <Field data-invalid={linkError ? true : undefined}>
-                                <FieldLabel htmlFor={id('link')}>{trainingMode === 'online' ? 'Meeting URL' : 'Google Maps or Waze link'} <Optional /></FieldLabel>
-                                <Input
-                                    id={id('link')}
-                                    type="url"
-                                    value={link}
-                                    onChange={e => { setLink(e.target.value); setLinkError(''); }}
-                                    onBlur={e => validateLink(e.target.value)}
-                                    aria-invalid={linkError ? true : undefined}
-                                    aria-describedby={linkError ? id('link-error') : undefined}
-                                    placeholder={trainingMode === 'online' ? 'https://meet.google.com/...' : 'https://maps.google.com/...'}
-                                />
-                                <FieldError id={id('link-error')}>{linkError}</FieldError>
-                            </Field>
-                        </FieldSet>
-
-                        <FieldSet>
-                            <FieldLegend variant="label">Participants</FieldLegend>
-
-                            {/* Group leader: a peer circle of agents from their own group */}
-                            {isGroupLeader && (
-                                <>
-                                    <RadioGroup value={peerMode} onValueChange={v => { setPeerMode(v as 'all' | 'specific'); if (v === 'all') setSelectedAgentIds([]); }} className="gap-3">
-                                        <Choice id={id('peer-all')} value="all" label="All my agents">{count(availableAgents.length, 'agent')} in your group will be invited.</Choice>
-                                        <Choice id={id('peer-some')} value="specific" label="Specific agents" />
-                                    </RadioGroup>
-                                    {peerMode === 'specific' && (
-                                        <AgentChecklist agents={availableAgents} selected={selectedAgentIds} onToggle={toggleAgent} hint={`With no one selected, all ${count(availableAgents.length, 'agent')} are invited.`} />
-                                    )}
-                                </>
-                            )}
-
-                            {!isGroupLeader && sessionType === 'individual_coaching' && (
-                                <AgentChecklist agents={availableAgents} selected={selectedAgentIds} onToggle={toggleAgent} hint="Select at least one agent." />
-                            )}
-
-                            {!isGroupLeader && sessionType === 'group_coaching' && (
-                                (isAdmin || isMasterTrainer) ? (
-                                    <>
-                                        <RadioGroup value={groupMode} onValueChange={v => setGroupMode(v as 'all' | 'specific')} className="gap-3">
-                                            <Choice id={id('groups-all')} value="all" label="All groups">{count(availableGroups.length, 'group')} will be included.</Choice>
-                                            <Choice id={id('groups-some')} value="specific" label="Specific groups" />
-                                        </RadioGroup>
-                                        {groupMode === 'specific' && <GroupChecklist groups={availableGroups} selected={selectedGroupIds} onToggle={toggleGroup} hint="Select at least one group." />}
-                                    </>
-                                ) : availableGroups.length === 1 ? (
-                                    <p className="text-sm text-muted-foreground">All agents in <strong className="font-medium text-foreground">{availableGroups[0].name}</strong> will be invited.</p>
-                                ) : (
-                                    <GroupChecklist groups={availableGroups} selected={selectedGroupIds} onToggle={toggleGroup} hint="Select at least one group." />
-                                )
-                            )}
-
-                            {!isGroupLeader && sessionType === 'seminar' && (
-                                <>
-                                    <GroupChecklist title="Groups" groups={availableGroups} selected={selectedGroupIds} onToggle={toggleGroup} hint={selectedAgentIds.length > 0 ? 'None selected' : 'Select at least one group or agent.'} />
-                                    <AgentChecklist title="Individual agents" agents={availableAgents} selected={selectedAgentIds} onToggle={toggleAgent} hint="None selected" />
-                                </>
-                            )}
-                        </FieldSet>
-                    </form>
-                </DialogBody>
-
-                {/* Beside the buttons, so it is seen wherever the form is scrolled to. */}
-                {error && (
-                    <div className="shrink-0 px-5 pt-3 pb-4">
-                        <Alert variant="destructive"><TriangleAlert aria-hidden /><AlertTitle className="font-normal">{error}</AlertTitle></Alert>
-                    </div>
+                    </>
                 )}
 
-                <DialogFooter>
-                    <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-                    <Button type="button" onClick={handleSubmit} disabled={isDisabled}>
-                        {isSubmitting && <Spinner aria-hidden />}
-                        {editSession ? 'Save changes' : `Create ${kind}`}
-                    </Button>
-                </DialogFooter>
-            </DialogContent>
-        </Dialog>
+                {!isGroupLeader && sessionType === 'individual_coaching' && (
+                    <AgentChecklist agents={availableAgents} selected={selectedAgentIds} onToggle={toggleAgent} hint="Select at least one agent." />
+                )}
+
+                {!isGroupLeader && sessionType === 'group_coaching' && (
+                    (isAdmin || isMasterTrainer) ? (
+                        <>
+                            <RadioGroup value={groupMode} onValueChange={v => setGroupMode(v as 'all' | 'specific')} className="gap-3">
+                                <Choice id={id('groups-all')} value="all" label="All groups">{count(availableGroups.length, 'group')} will be included.</Choice>
+                                <Choice id={id('groups-some')} value="specific" label="Specific groups" />
+                            </RadioGroup>
+                            {groupMode === 'specific' && <GroupChecklist groups={availableGroups} selected={selectedGroupIds} onToggle={toggleGroup} hint="Select at least one group." />}
+                        </>
+                    ) : availableGroups.length === 1 ? (
+                        <p className="text-sm text-muted-foreground">All agents in <strong className="font-medium text-foreground">{availableGroups[0].name}</strong> will be invited.</p>
+                    ) : (
+                        <GroupChecklist groups={availableGroups} selected={selectedGroupIds} onToggle={toggleGroup} hint="Select at least one group." />
+                    )
+                )}
+
+                {!isGroupLeader && sessionType === 'seminar' && (
+                    <>
+                        <GroupChecklist title="Groups" groups={availableGroups} selected={selectedGroupIds} onToggle={toggleGroup} hint={selectedAgentIds.length > 0 ? 'None selected' : 'Select at least one group or agent.'} />
+                        <AgentChecklist title="Individual agents" agents={availableAgents} selected={selectedAgentIds} onToggle={toggleAgent} hint="None selected" />
+                    </>
+                )}
+            </FieldSet>
+        </FormDialog>
     );
 };
 

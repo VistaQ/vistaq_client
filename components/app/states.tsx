@@ -14,7 +14,7 @@ export function LoadError({ title, children = 'Check your connection and try aga
       <AlertTitle>{title}</AlertTitle>
       <AlertDescription>
         {children}
-        {onRetry && <Button variant="outline" size="sm" className="mt-2 flex text-foreground" onClick={onRetry}>Try again</Button>}
+        {onRetry && <Button type="button" variant="outline" size="sm" className="mt-2 flex text-foreground" onClick={onRetry}>Try again</Button>}
       </AlertDescription>
     </Alert>
   );

@@ -4,10 +4,10 @@ import { toast } from 'sonner';
 import { useAuth } from '../context/AuthContext';
 import { User, UserRole, getRoleLabel, Group } from '../types';
 import { apiCall } from '../services/apiClient';
+import { formChanged } from '../utils/formChanged';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { Dialog, DialogBody, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -15,6 +15,7 @@ import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { confirm } from '@/components/app/confirm';
+import { FormDialog } from '@/components/app/FormDialog';
 import { PageHeader } from '@/components/app/PageHeader';
 import { PersonAvatar } from '@/components/app/PersonAvatar';
 import { SearchInput } from '@/components/app/SearchInput';
@@ -31,10 +32,11 @@ interface UserFormProps {
   /** Without an id, this is a new user. */
   user: Partial<User>;
   onSaved: () => void;
+  onClose: () => void;
 }
 
 /** Mounted each time the dialog opens, so it always starts from the user it was given. */
-const UserForm: React.FC<UserFormProps> = ({ user, onSaved }) => {
+const UserForm: React.FC<UserFormProps> = ({ user, onSaved, onClose }) => {
   const { addUser, updateUser } = useAuth();
   const [draft, setDraft] = useState<Partial<User>>(user);
   const [errors, setErrors] = useState<{ name?: string; email?: string; agentCode?: string; form?: string }>({});
@@ -44,8 +46,7 @@ const UserForm: React.FC<UserFormProps> = ({ user, onSaved }) => {
 
   const change = (updates: Partial<User>) => setDraft(prev => ({ ...prev, ...updates }));
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSave = async () => {
     const found: typeof errors = {};
     if (!draft.name) found.name = 'Enter a name.';
     if (!draft.email) found.email = 'Enter an email address.';
@@ -74,64 +75,56 @@ const UserForm: React.FC<UserFormProps> = ({ user, onSaved }) => {
   };
 
   return (
-    <form noValidate onSubmit={handleSave} className="flex min-h-0 flex-col">
-      <DialogHeader>
-        <DialogTitle>{isNew ? 'Add user' : 'Edit user'}</DialogTitle>
-        <DialogDescription>
-          {isNew
-            ? 'Set groups, trainers and leaders in Group Management. To make someone a leader, add them as an agent first.'
-            : 'Set groups, trainers and leaders in Group Management.'}
-        </DialogDescription>
-      </DialogHeader>
-      <DialogBody>
-        <FieldGroup>
-          <Field data-invalid={Boolean(errors.name)}>
-            <FieldLabel htmlFor="user-name">Name</FieldLabel>
-            <Input id="user-name" value={draft.name ?? ''} onChange={e => change({ name: e.target.value })} required autoComplete="off" aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? 'user-name-error' : undefined} />
-            <FieldError id="user-name-error">{errors.name}</FieldError>
+    <FormDialog
+      title={isNew ? 'Add user' : 'Edit user'}
+      description={isNew
+        ? 'Set groups, trainers and leaders in Group Management. To make someone a leader, add them as an agent first.'
+        : 'Set groups, trainers and leaders in Group Management.'}
+      className="sm:max-w-lg"
+      dirty={formChanged(user, draft)} saving={saving} error={errors.form}
+      submitLabel="Save user" onSubmit={handleSave} onClose={onClose}
+    >
+      <FieldGroup>
+        <Field data-invalid={Boolean(errors.name)}>
+          <FieldLabel htmlFor="user-name">Name</FieldLabel>
+          <Input id="user-name" value={draft.name ?? ''} onChange={e => change({ name: e.target.value })} required autoComplete="off" aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? 'user-name-error' : undefined} />
+          <FieldError id="user-name-error">{errors.name}</FieldError>
+        </Field>
+
+        <Field data-invalid={Boolean(errors.email)}>
+          <FieldLabel htmlFor="user-email">Email</FieldLabel>
+          <Input id="user-email" type="email" value={draft.email ?? ''} onChange={e => change({ email: e.target.value })} required autoComplete="off" aria-invalid={Boolean(errors.email)} aria-describedby={errors.email ? 'user-email-error' : isNew ? 'user-email-hint' : undefined} />
+          {isNew && <FieldDescription id="user-email-hint">Their sign-in codes are sent here. There's no password.</FieldDescription>}
+          <FieldError id="user-email-error">{errors.email}</FieldError>
+        </Field>
+
+        <Field>
+          <FieldLabel htmlFor="user-role">Role</FieldLabel>
+          <NativeSelect id="user-role" value={draft.role} onChange={e => change({ role: e.target.value as UserRole })}>
+            <NativeSelectOption value={UserRole.AGENT}>{getRoleLabel(UserRole.AGENT)}</NativeSelectOption>
+            {/* Only to show a current leader's role: Group Management makes new ones */}
+            {savedRole === UserRole.GROUP_LEADER && (
+              <NativeSelectOption value={UserRole.GROUP_LEADER}>{getRoleLabel(UserRole.GROUP_LEADER)}</NativeSelectOption>
+            )}
+            <NativeSelectOption value={UserRole.TRAINER}>{getRoleLabel(UserRole.TRAINER)}</NativeSelectOption>
+            <NativeSelectOption value={UserRole.MASTER_TRAINER}>{getRoleLabel(UserRole.MASTER_TRAINER)}</NativeSelectOption>
+            <NativeSelectOption value={UserRole.ADMIN}>{getRoleLabel(UserRole.ADMIN)}</NativeSelectOption>
+          </NativeSelect>
+        </Field>
+
+        {isNew && draft.role === UserRole.AGENT && (
+          <Field data-invalid={Boolean(errors.agentCode)}>
+            <FieldLabel htmlFor="user-agent-code">Agent code</FieldLabel>
+            <Input id="user-agent-code" value={draft.agent_code ?? ''} onChange={e => change({ agent_code: e.target.value })} placeholder="e.g. AGT-12345" autoComplete="off" aria-invalid={Boolean(errors.agentCode)} aria-describedby={errors.agentCode ? 'user-agent-code-error' : undefined} />
+            <FieldError id="user-agent-code-error">{errors.agentCode}</FieldError>
           </Field>
-
-          <Field data-invalid={Boolean(errors.email)}>
-            <FieldLabel htmlFor="user-email">Email</FieldLabel>
-            <Input id="user-email" type="email" value={draft.email ?? ''} onChange={e => change({ email: e.target.value })} required autoComplete="off" aria-invalid={Boolean(errors.email)} aria-describedby={errors.email ? 'user-email-error' : isNew ? 'user-email-hint' : undefined} />
-            {isNew && <FieldDescription id="user-email-hint">Their sign-in codes are sent here. There's no password.</FieldDescription>}
-            <FieldError id="user-email-error">{errors.email}</FieldError>
-          </Field>
-
-          <Field>
-            <FieldLabel htmlFor="user-role">Role</FieldLabel>
-            <NativeSelect id="user-role" value={draft.role} onChange={e => change({ role: e.target.value as UserRole })}>
-              <NativeSelectOption value={UserRole.AGENT}>{getRoleLabel(UserRole.AGENT)}</NativeSelectOption>
-              {/* Only to show a current leader's role: Group Management makes new ones */}
-              {savedRole === UserRole.GROUP_LEADER && (
-                <NativeSelectOption value={UserRole.GROUP_LEADER}>{getRoleLabel(UserRole.GROUP_LEADER)}</NativeSelectOption>
-              )}
-              <NativeSelectOption value={UserRole.TRAINER}>{getRoleLabel(UserRole.TRAINER)}</NativeSelectOption>
-              <NativeSelectOption value={UserRole.MASTER_TRAINER}>{getRoleLabel(UserRole.MASTER_TRAINER)}</NativeSelectOption>
-              <NativeSelectOption value={UserRole.ADMIN}>{getRoleLabel(UserRole.ADMIN)}</NativeSelectOption>
-            </NativeSelect>
-          </Field>
-
-          {isNew && draft.role === UserRole.AGENT && (
-            <Field data-invalid={Boolean(errors.agentCode)}>
-              <FieldLabel htmlFor="user-agent-code">Agent code</FieldLabel>
-              <Input id="user-agent-code" value={draft.agent_code ?? ''} onChange={e => change({ agent_code: e.target.value })} placeholder="e.g. AGT-12345" autoComplete="off" aria-invalid={Boolean(errors.agentCode)} aria-describedby={errors.agentCode ? 'user-agent-code-error' : undefined} />
-              <FieldError id="user-agent-code-error">{errors.agentCode}</FieldError>
-            </Field>
-          )}
-          {/* The API takes no agent code when a user is edited, so it is shown and not offered as a field. */}
-          {!isNew && draft.role === UserRole.AGENT && user.agent_code && (
-            <p className="text-sm text-muted-foreground">Agent code <span className="font-medium text-foreground">{user.agent_code}</span> can't be changed here.</p>
-          )}
-
-          <FieldError>{errors.form}</FieldError>
-        </FieldGroup>
-      </DialogBody>
-      <DialogFooter>
-        <DialogClose asChild><Button type="button" variant="outline">Cancel</Button></DialogClose>
-        <Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save user'}</Button>
-      </DialogFooter>
-    </form>
+        )}
+        {/* The API takes no agent code when a user is edited, so it is shown and not offered as a field. */}
+        {!isNew && draft.role === UserRole.AGENT && user.agent_code && (
+          <p className="text-sm text-muted-foreground">Agent code <span className="font-medium text-foreground">{user.agent_code}</span> can't be changed here.</p>
+        )}
+      </FieldGroup>
+    </FormDialog>
   );
 };
 
@@ -186,7 +179,6 @@ const UserManagement: React.FC = () => {
 
   const [formOpen, setFormOpen] = useState(false);
   const [formUser, setFormUser] = useState<Partial<User>>(NEW_USER);
-  const opener = useRef<HTMLElement | null>(null);
 
   const fetchData = async () => {
     const [usersRes, groupsRes] = await Promise.allSettled([apiCall('/users'), apiCall('/groups')]);
@@ -363,19 +355,7 @@ const UserManagement: React.FC = () => {
         </Card>
       )}
 
-      <Dialog open={formOpen} onOpenChange={setFormOpen}>
-        {/* Only its own buttons close the form, so a stray click or key can't throw away typed text. */}
-        <DialogContent
-          className="sm:max-w-lg"
-          onInteractOutside={e => e.preventDefault()}
-          onEscapeKeyDown={e => e.preventDefault()}
-          // Radix gives focus back to a DialogTrigger only, and this dialog opens without one.
-          onOpenAutoFocus={() => { opener.current = document.activeElement as HTMLElement | null; }}
-          onCloseAutoFocus={e => { e.preventDefault(); opener.current?.focus(); }}
-        >
-          <UserForm user={formUser} onSaved={() => { setFormOpen(false); fetchData(); }} />
-        </DialogContent>
-      </Dialog>
+      {formOpen && <UserForm user={formUser} onSaved={() => { setFormOpen(false); fetchData(); }} onClose={() => setFormOpen(false)} />}
     </div>
   );
 };

@@ -13,6 +13,8 @@ interface FormDialogProps {
   saving: boolean;
   /** Why the last save failed. What was typed stays. */
   error?: string | null;
+  /** Something to know before saving that doesn't stop it. */
+  warning?: string | null;
   submitLabel: string;
   onSubmit: () => void;
   onClose: () => void;
@@ -28,7 +30,7 @@ interface FormDialogProps {
  * A form in a pop-up. Enter saves. X, Escape, a tap outside and the phone's Back button all close it,
  * and all of them ask first when something typed would be lost.
  */
-export function FormDialog({ title, description, dirty, saving, error, submitLabel, onSubmit, onClose, secondary, onCloseAutoFocus, className, children }: FormDialogProps) {
+export function FormDialog({ title, description, dirty, saving, error, warning, submitLabel, onSubmit, onClose, secondary, onCloseAutoFocus, className, children }: FormDialogProps) {
   const asking = useRef(false);
 
   const requestClose = async () => {
@@ -76,12 +78,19 @@ export function FormDialog({ title, description, dirty, saving, error, submitLab
           <DialogTitle className="break-words">{title}</DialogTitle>
           {description && <DialogDescription className="break-words">{description}</DialogDescription>}
         </DialogHeader>
-        <form noValidate className="flex min-h-0 flex-1 flex-col" onSubmit={e => { e.preventDefault(); if (!saving) onSubmit(); }}>
+        <form
+          noValidate
+          className="flex min-h-0 flex-1 flex-col"
+          onSubmit={e => { e.preventDefault(); if (!saving) onSubmit(); }}
+          // Someone pressing Enter in a search box is still choosing, not saving.
+          onKeyDown={e => { if (e.key === 'Enter' && (e.target as HTMLElement).matches('input[type="search"]')) e.preventDefault(); }}
+        >
           <DialogBody className="flex flex-col gap-5 pt-5">{children}</DialogBody>
           <DialogFooter className="flex-row flex-wrap items-center justify-end gap-2">
-            {error && <p role="alert" className="w-full text-sm text-destructive">{error}</p>}
+            {error ? <p role="alert" className="w-full text-sm text-destructive">{error}</p>
+              : warning && <p role="alert" className="w-full rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning">{warning}</p>}
             {secondary ?? <Button type="button" variant="outline" onClick={requestClose}>Cancel</Button>}
-            <Button key={submitLabel} type="submit" disabled={saving}>{saving && <Spinner />}{saving ? 'Saving' : submitLabel}</Button>
+            <Button type="submit" disabled={saving}>{saving && <Spinner />}{saving ? 'Saving' : submitLabel}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

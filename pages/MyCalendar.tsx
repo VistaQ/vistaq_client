@@ -9,22 +9,23 @@ import { UserRole, Event, CoachingSession, Prospect, Group, User, TRAINING_MODE_
 import { ApiError, apiCall } from '../services/apiClient';
 import { useCalendarConflicts, checkConflict } from '../hooks/useCalendarConflicts';
 import { ITEM_TYPE_STYLES, CANCELLED_ITEM_STYLE, CalItemType } from '../constants/tokens';
+import { formChanged } from '../utils/formChanged';
 import { dayLabel } from '../utils/schedule';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Dialog, DialogBody, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Field, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { PageHeader } from '@/components/app/PageHeader';
+import { FormDialog } from '@/components/app/FormDialog';
 import { SearchInput } from '@/components/app/SearchInput';
 import { Segmented } from '@/components/app/Segmented';
 import { confirm } from '@/components/app/confirm';
@@ -656,7 +657,9 @@ const Calendar: React.FC<{ currentUser: User }> = ({ currentUser }) => {
     // The item stays set while its dialog fades out.
     const [detailItem, setDetailItem] = useState<CalItem | null>(null);
     const [isDetailOpen, setIsDetailOpen] = useState(false);
-    const openDetail = (item: CalItem) => { setDetailItem(item); setIsDetailOpen(true); };
+    // Editing from the details closes them, and their Edit button with them. Focus then goes back to what opened the details.
+    const openedFrom = useRef<Element | null>(null);
+    const openDetail = (item: CalItem) => { openedFrom.current = document.activeElement; setDetailItem(item); setIsDetailOpen(true); };
 
     const [isEventModalOpen, setIsEventModalOpen] = useState(false);
     const [editingEvent, setEditingEvent] = useState<Event | null>(null);
@@ -805,6 +808,7 @@ const Calendar: React.FC<{ currentUser: User }> = ({ currentUser }) => {
     };
 
     const handleOpenEventModal = (item?: CalItem) => {
+        if (!isDetailOpen) openedFrom.current = document.activeElement;
         let form: EventForm;
         if (item && item.type === 'event') {
             const evt = item.raw as Event;
@@ -1010,160 +1014,151 @@ const Calendar: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                 </DialogContent>
             </Dialog>
 
-            {/* Only Cancel and Close leave the form, so a stray click or Escape can't lose what was typed. */}
-            <Dialog open={isEventModalOpen} onOpenChange={setIsEventModalOpen}>
-                <DialogContent className="sm:max-w-2xl" onInteractOutside={e => e.preventDefault()} onEscapeKeyDown={e => e.preventDefault()}>
-                    <DialogHeader>
-                        <DialogTitle>{editingEvent ? 'Edit event' : 'Create event'}</DialogTitle>
-                        <DialogDescription>
-                            {isAgent ? 'This event is added to your personal calendar only.' : editingEvent ? 'Update the details of this event.' : 'Schedule a new event for your team.'}
-                        </DialogDescription>
-                    </DialogHeader>
+            {isEventModalOpen && (
+                <FormDialog
+                    title={editingEvent ? 'Edit event' : 'Create event'}
+                    description={isAgent ? 'This event is added to your personal calendar only.' : editingEvent ? 'Update the details of this event.' : 'Schedule a new event for your team.'}
+                    className="sm:max-w-2xl"
+                    dirty={formChanged(openedWith, formData)}
+                    saving={saving}
+                    error={saveError && `The event wasn't saved. ${saveError}`}
+                    warning={conflictWarning}
+                    submitLabel={conflictWarning ? 'Save anyway' : editingEvent ? 'Update event' : 'Publish event'}
+                    onSubmit={handleSaveEvent}
+                    onClose={() => setIsEventModalOpen(false)}
+                    onCloseAutoFocus={e => {
+                        if (!(openedFrom.current instanceof HTMLElement) || !openedFrom.current.isConnected) return;
+                        e.preventDefault();
+                        openedFrom.current.focus();
+                    }}
+                >
+                    <FieldGroup>
+                        <Field>
+                            <FieldLabel htmlFor="event-eventTitle">Title <Required /></FieldLabel>
+                            <Input type="text" aria-required {...invalid('eventTitle')} value={formData.eventTitle} onChange={e => change({ eventTitle: e.target.value })} placeholder="e.g. Weekly Huddle" />
+                            {errorFor('eventTitle')}
+                        </Field>
 
-                    <DialogBody>
-                        <FieldGroup>
-                            <Field>
-                                <FieldLabel htmlFor="event-eventTitle">Title <Required /></FieldLabel>
-                                <Input type="text" aria-required {...invalid('eventTitle')} value={formData.eventTitle} onChange={e => change({ eventTitle: e.target.value })} placeholder="e.g. Weekly Huddle" />
-                                {errorFor('eventTitle')}
+                        <div className="grid grid-cols-2 items-start gap-x-4 gap-y-5 sm:grid-cols-3">
+                            <Field className="max-sm:col-span-2">
+                                <FieldLabel htmlFor="event-date">Date <Required /></FieldLabel>
+                                <Input type="date" aria-required {...invalid('date')} value={formData.date} onChange={e => { setConflictWarning(null); change({ date: e.target.value }); }} />
+                                {errorFor('date')}
                             </Field>
+                            <Field>
+                                <FieldLabel htmlFor="event-startTime">Start time <Required /></FieldLabel>
+                                <Input type="time" aria-required {...invalid('startTime')} value={formData.startTime} onChange={handleEventStartTimeChange} />
+                                {errorFor('startTime')}
+                            </Field>
+                            <Field>
+                                <FieldLabel htmlFor="event-endTime">End time</FieldLabel>
+                                <Input type="time" id="event-endTime" value={formData.endTime} onChange={e => { setConflictWarning(null); change({ endTime: e.target.value }); }} />
+                            </Field>
+                        </div>
 
-                            <div className="grid grid-cols-2 items-start gap-x-4 gap-y-5 sm:grid-cols-3">
-                                <Field className="max-sm:col-span-2">
-                                    <FieldLabel htmlFor="event-date">Date <Required /></FieldLabel>
-                                    <Input type="date" aria-required {...invalid('date')} value={formData.date} onChange={e => { setConflictWarning(null); change({ date: e.target.value }); }} />
-                                    {errorFor('date')}
-                                </Field>
-                                <Field>
-                                    <FieldLabel htmlFor="event-startTime">Start time <Required /></FieldLabel>
-                                    <Input type="time" aria-required {...invalid('startTime')} value={formData.startTime} onChange={handleEventStartTimeChange} />
-                                    {errorFor('startTime')}
-                                </Field>
-                                <Field>
-                                    <FieldLabel htmlFor="event-endTime">End time</FieldLabel>
-                                    <Input type="time" id="event-endTime" value={formData.endTime} onChange={e => { setConflictWarning(null); change({ endTime: e.target.value }); }} />
-                                </Field>
-                            </div>
+                        {editingEvent && (
+                            <Field>
+                                <FieldLabel htmlFor="event-status">Status</FieldLabel>
+                                <NativeSelect id="event-status" value={formData.status} onChange={e => change({ status: e.target.value as EventForm['status'] })}>
+                                    <NativeSelectOption value="upcoming">Upcoming</NativeSelectOption>
+                                    <NativeSelectOption value="completed">Completed</NativeSelectOption>
+                                    <NativeSelectOption value="cancelled">Cancelled</NativeSelectOption>
+                                </NativeSelect>
+                            </Field>
+                        )}
 
-                            {editingEvent && (
-                                <Field>
-                                    <FieldLabel htmlFor="event-status">Status</FieldLabel>
-                                    <NativeSelect id="event-status" value={formData.status} onChange={e => change({ status: e.target.value as EventForm['status'] })}>
-                                        <NativeSelectOption value="upcoming">Upcoming</NativeSelectOption>
-                                        <NativeSelectOption value="completed">Completed</NativeSelectOption>
-                                        <NativeSelectOption value="cancelled">Cancelled</NativeSelectOption>
-                                    </NativeSelect>
+                        <div className="grid items-start gap-x-4 gap-y-5 sm:grid-cols-3">
+                            <Field>
+                                <FieldLabel htmlFor="event-type">Type <Required /></FieldLabel>
+                                <NativeSelect
+                                    id="event-type"
+                                    value={formData.eventType}
+                                    onChange={e => change({ eventType: e.target.value as EventForm['eventType'], venue: '', meetingLink: '' })}
+                                >
+                                    <NativeSelectOption value="online">Online</NativeSelectOption>
+                                    <NativeSelectOption value="face-to-face">Face to Face</NativeSelectOption>
+                                </NativeSelect>
+                            </Field>
+                            {formData.eventType === 'online' ? (
+                                <Field className="sm:col-span-2">
+                                    <FieldLabel htmlFor="event-meetingLink">Meeting link <Required /></FieldLabel>
+                                    <Input type="url" aria-required {...invalid('meetingLink')} value={formData.meetingLink} onChange={e => change({ meetingLink: e.target.value })} placeholder="https://zoom.us/j/..." />
+                                    {errorFor('meetingLink')}
+                                </Field>
+                            ) : (
+                                <Field className="sm:col-span-2">
+                                    <FieldLabel htmlFor="event-venue">Venue, or a Google Maps or Waze link <Required /></FieldLabel>
+                                    <Input type="text" aria-required {...invalid('venue')} value={formData.venue} onChange={e => change({ venue: e.target.value })} placeholder="e.g. Level 12, Menara XYZ" />
+                                    {errorFor('venue')}
                                 </Field>
                             )}
+                        </div>
 
-                            <div className="grid items-start gap-x-4 gap-y-5 sm:grid-cols-3">
-                                <Field>
-                                    <FieldLabel htmlFor="event-type">Type <Required /></FieldLabel>
-                                    <NativeSelect
-                                        id="event-type"
-                                        value={formData.eventType}
-                                        onChange={e => change({ eventType: e.target.value as EventForm['eventType'], venue: '', meetingLink: '' })}
-                                    >
-                                        <NativeSelectOption value="online">Online</NativeSelectOption>
-                                        <NativeSelectOption value="face-to-face">Face to Face</NativeSelectOption>
-                                    </NativeSelect>
-                                </Field>
-                                {formData.eventType === 'online' ? (
-                                    <Field className="sm:col-span-2">
-                                        <FieldLabel htmlFor="event-meetingLink">Meeting link <Required /></FieldLabel>
-                                        <Input type="url" aria-required {...invalid('meetingLink')} value={formData.meetingLink} onChange={e => change({ meetingLink: e.target.value })} placeholder="https://zoom.us/j/..." />
-                                        {errorFor('meetingLink')}
+                        <Field>
+                            <FieldLabel htmlFor="event-description">Description <Required /></FieldLabel>
+                            <Textarea rows={3} aria-required {...invalid('description')} value={formData.description} onChange={e => change({ description: e.target.value })} placeholder="Agenda, objectives, or details about this event" />
+                            {errorFor('description')}
+                        </Field>
+
+                        {/* An agent's event is personal, so there is no one to choose. */}
+                        {!isAgent && (
+                            <FieldSet aria-describedby={errors.audience ? 'event-audience-error' : undefined}>
+                                <FieldLegend variant="label">Who it's for <span aria-hidden className="text-destructive">*</span></FieldLegend>
+                                {audience === 'failed' && <LoadError title="Groups and agents didn't load" onRetry={loadAudience} />}
+
+                                {isGroupLeader ? (
+                                    <Field orientation="horizontal">
+                                        <Checkbox
+                                            id="event-audience"
+                                            checked={formData.allAgents}
+                                            onCheckedChange={checked => changeAudience(() => ({
+                                                allAgents: checked === true,
+                                                groupIds: checked === true ? (currentUser.group_id ? [currentUser.group_id] : []) : [],
+                                                targetAgentIds: [],
+                                            }))}
+                                        />
+                                        <FieldLabel htmlFor="event-audience">All agents in my group</FieldLabel>
                                     </Field>
                                 ) : (
-                                    <Field className="sm:col-span-2">
-                                        <FieldLabel htmlFor="event-venue">Venue, or a Google Maps or Waze link <Required /></FieldLabel>
-                                        <Input type="text" aria-required {...invalid('venue')} value={formData.venue} onChange={e => change({ venue: e.target.value })} placeholder="e.g. Level 12, Menara XYZ" />
-                                        {errorFor('venue')}
-                                    </Field>
-                                )}
-                            </div>
-
-                            <Field>
-                                <FieldLabel htmlFor="event-description">Description <Required /></FieldLabel>
-                                <Textarea rows={3} aria-required {...invalid('description')} value={formData.description} onChange={e => change({ description: e.target.value })} placeholder="Agenda, objectives, or details about this event" />
-                                {errorFor('description')}
-                            </Field>
-
-                            {/* An agent's event is personal, so there is no one to choose. */}
-                            {!isAgent && (
-                                <FieldSet aria-describedby={errors.audience ? 'event-audience-error' : undefined}>
-                                    <FieldLegend variant="label">Who it's for <span aria-hidden className="text-destructive">*</span></FieldLegend>
-                                    {audience === 'failed' && <LoadError title="Groups and agents didn't load" onRetry={loadAudience} />}
-
-                                    {isGroupLeader ? (
+                                    <div className="flex flex-col gap-3">
                                         <Field orientation="horizontal">
                                             <Checkbox
                                                 id="event-audience"
-                                                checked={formData.allAgents}
-                                                onCheckedChange={checked => changeAudience(() => ({
-                                                    allAgents: checked === true,
-                                                    groupIds: checked === true ? (currentUser.group_id ? [currentUser.group_id] : []) : [],
-                                                    targetAgentIds: [],
-                                                }))}
+                                                checked={formData.allGroups}
+                                                onCheckedChange={checked => changeAudience(() => ({ allGroups: checked === true, groupIds: checked === true ? targetableGroups.map(g => g.id) : [] }))}
                                             />
-                                            <FieldLabel htmlFor="event-audience">All agents in my group</FieldLabel>
+                                            <FieldLabel htmlFor="event-audience">All groups</FieldLabel>
                                         </Field>
-                                    ) : (
-                                        <div className="flex flex-col gap-3">
-                                            <Field orientation="horizontal">
-                                                <Checkbox
-                                                    id="event-audience"
-                                                    checked={formData.allGroups}
-                                                    onCheckedChange={checked => changeAudience(() => ({ allGroups: checked === true, groupIds: checked === true ? targetableGroups.map(g => g.id) : [] }))}
-                                                />
-                                                <FieldLabel htmlFor="event-audience">All groups</FieldLabel>
-                                            </Field>
-                                            {!formData.allGroups && (audience === 'loading' ? <Skeleton className="h-20 w-full" /> : audience === 'ready' && (
-                                                <ChoiceList label="Groups" options={targetableGroups.map(g => ({ id: g.id, name: g.name }))} chosen={formData.groupIds} onToggle={id => changeAudience(prev => ({ groupIds: toggled(prev.groupIds, id) }))} empty="No groups available." />
-                                            ))}
-                                        </div>
-                                    )}
+                                        {!formData.allGroups && (audience === 'loading' ? <Skeleton className="h-20 w-full" /> : audience === 'ready' && (
+                                            <ChoiceList label="Groups" options={targetableGroups.map(g => ({ id: g.id, name: g.name }))} chosen={formData.groupIds} onToggle={id => changeAudience(prev => ({ groupIds: toggled(prev.groupIds, id) }))} empty="No groups available." />
+                                        ))}
+                                    </div>
+                                )}
 
-                                    {!(isGroupLeader && formData.allAgents) && audience !== 'failed' && (
-                                        <div className="flex flex-col gap-3">
-                                            <p className="flex justify-between gap-4 font-medium">
-                                                {isGroupLeader ? 'Agents' : 'Individual agents (optional)'}
-                                                {formData.targetAgentIds.length > 0 && <span className="font-normal text-muted-foreground tabular-nums">{formData.targetAgentIds.length} chosen</span>}
-                                            </p>
-                                            <SearchInput label="Search agents by name" placeholder="Search by name" value={agentSearch} onChange={e => setAgentSearch(e.target.value)} />
-                                            {audience === 'loading' ? <Skeleton className="h-28 w-full" /> : (
-                                                <ChoiceList
-                                                    label="Agents"
-                                                    options={selectableAgents.map(u => ({ id: u.id, name: u.name, hint: isGroupLeader ? undefined : groups.find(g => g.id === u.group_id)?.name }))}
-                                                    chosen={formData.targetAgentIds}
-                                                    onToggle={id => changeAudience(prev => ({ targetAgentIds: toggled(prev.targetAgentIds, id) }))}
-                                                    empty="No agents found."
-                                                />
-                                            )}
-                                        </div>
-                                    )}
-                                    {errorFor('audience')}
-                                </FieldSet>
-                            )}
-                        </FieldGroup>
-                    </DialogBody>
-
-                    {/* Above the buttons rather than in the scrolling part, so it is seen straight away. */}
-                    {(saveError || conflictWarning) && (
-                        <div role="alert" className={cn('mx-5 mb-4 shrink-0 rounded-lg px-3 py-2 text-sm', saveError ? 'bg-destructive-soft text-destructive' : 'bg-warning-soft text-warning')}>
-                            {saveError ? <><strong className="font-medium">The event wasn't saved.</strong> {saveError}</> : conflictWarning}
-                        </div>
-                    )}
-
-                    <DialogFooter>
-                        <DialogClose asChild><Button variant="outline">Cancel</Button></DialogClose>
-                        <Button onClick={handleSaveEvent} disabled={saving}>
-                            {saving && <Spinner />}
-                            {conflictWarning ? 'Save anyway' : editingEvent ? 'Update event' : 'Publish event'}
-                        </Button>
-                    </DialogFooter>
-                </DialogContent>
-            </Dialog>
+                                {!(isGroupLeader && formData.allAgents) && audience !== 'failed' && (
+                                    <div className="flex flex-col gap-3">
+                                        <p className="flex justify-between gap-4 font-medium">
+                                            {isGroupLeader ? 'Agents' : 'Individual agents (optional)'}
+                                            {formData.targetAgentIds.length > 0 && <span className="font-normal text-muted-foreground tabular-nums">{formData.targetAgentIds.length} chosen</span>}
+                                        </p>
+                                        <SearchInput label="Search agents by name" placeholder="Search by name" value={agentSearch} onChange={e => setAgentSearch(e.target.value)} />
+                                        {audience === 'loading' ? <Skeleton className="h-28 w-full" /> : (
+                                            <ChoiceList
+                                                label="Agents"
+                                                options={selectableAgents.map(u => ({ id: u.id, name: u.name, hint: isGroupLeader ? undefined : groups.find(g => g.id === u.group_id)?.name }))}
+                                                chosen={formData.targetAgentIds}
+                                                onToggle={id => changeAudience(prev => ({ targetAgentIds: toggled(prev.targetAgentIds, id) }))}
+                                                empty="No agents found."
+                                            />
+                                        )}
+                                    </div>
+                                )}
+                                {errorFor('audience')}
+                            </FieldSet>
+                        )}
+                    </FieldGroup>
+                </FormDialog>
+            )}
         </div>
     );
 };

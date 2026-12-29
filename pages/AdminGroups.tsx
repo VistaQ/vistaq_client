@@ -1,17 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Layers, Plus } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { UserRole, Group, User } from '../types';
 import { apiCall } from '../services/apiClient';
+import { formChanged } from '../utils/formChanged';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Dialog, DialogBody, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { FormDialog } from '@/components/app/FormDialog';
 import { PageHeader } from '@/components/app/PageHeader';
 import { SearchInput } from '@/components/app/SearchInput';
 import { EmptyState, LoadError } from '@/components/app/states';
@@ -56,8 +57,6 @@ const PeoplePicker: React.FC<PeoplePickerProps> = ({ legend, hint, people, selec
         placeholder={search.placeholder}
         value={term}
         onChange={e => setTerm(e.target.value)}
-        // Enter here would save the whole group while the person is still searching.
-        onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }}
       />
       {shown.length === 0 ? <p className="py-4 text-sm text-muted-foreground">{empty}</p> : (
         <ul className="-mx-2">
@@ -89,10 +88,11 @@ interface GroupFormProps {
   groups: Group[];
   users: User[];
   onSaved: () => void;
+  onClose: () => void;
 }
 
 /** Mounted each time the dialog opens, so it always starts from the group it was given. */
-const GroupForm: React.FC<GroupFormProps> = ({ group, groups, users, onSaved }) => {
+const GroupForm: React.FC<GroupFormProps> = ({ group, groups, users, onSaved, onClose }) => {
   const { addGroup, updateGroup } = useAuth();
   const trainersBefore = group ? trainersOf(users, group.id) : [];
 
@@ -105,6 +105,8 @@ const GroupForm: React.FC<GroupFormProps> = ({ group, groups, users, onSaved }) 
     if (!group) return [];
     return group.memberIds && group.memberIds.length > 0 ? group.memberIds : membersOf(users, group.id).map(m => m.id);
   });
+  const values = { name, leaderId, trainerIds, memberIds };
+  const [initial] = useState(values);
   const [errors, setErrors] = useState<{ name?: string; leader?: string; form?: string }>({});
   const [saving, setSaving] = useState(false);
 
@@ -115,8 +117,7 @@ const GroupForm: React.FC<GroupFormProps> = ({ group, groups, users, onSaved }) 
   const people = users.filter(isAgentOrLeader);
   const leaderMovesFrom = otherGroup(people.find(p => p.id === leaderId));
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSave = async () => {
     if (!name) {
       setErrors({ name: 'Enter a group name.' });
       document.getElementById('group-name')?.focus();
@@ -146,72 +147,67 @@ const GroupForm: React.FC<GroupFormProps> = ({ group, groups, users, onSaved }) 
   };
 
   return (
-    <form noValidate onSubmit={handleSave} className="flex min-h-0 flex-col">
-      <DialogHeader>
-        <DialogTitle>{group ? 'Edit group' : 'Create group'}</DialogTitle>
-        <DialogDescription>Choose who leads the group, who trains it and who is in it.</DialogDescription>
-      </DialogHeader>
-      <DialogBody>
-        <div className="grid items-start gap-x-8 gap-y-6 md:grid-cols-2">
-          <div className="flex min-w-0 flex-col gap-6">
-            <Field data-invalid={Boolean(errors.name)}>
-              <FieldLabel htmlFor="group-name">Group name</FieldLabel>
-              <Input id="group-name" value={name} onChange={e => setName(e.target.value)} placeholder="e.g. The Avengers" required autoComplete="off" aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? 'group-name-error' : undefined} />
-              <FieldError id="group-name-error">{errors.name}</FieldError>
-            </Field>
+    <FormDialog
+      title={group ? 'Edit group' : 'Create group'}
+      description="Choose who leads the group, who trains it and who is in it."
+      className="sm:max-w-3xl"
+      dirty={formChanged(initial, values)} saving={saving} error={errors.form}
+      submitLabel={group ? 'Save group' : 'Create group'} onSubmit={handleSave} onClose={onClose}
+    >
+      <div className="grid items-start gap-x-8 gap-y-6 md:grid-cols-2">
+        <div className="flex min-w-0 flex-col gap-6">
+          <Field data-invalid={Boolean(errors.name)}>
+            <FieldLabel htmlFor="group-name">Group name</FieldLabel>
+            <Input id="group-name" value={name} onChange={e => setName(e.target.value)} placeholder="e.g. The Avengers" required autoComplete="off" aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? 'group-name-error' : undefined} />
+            <FieldError id="group-name-error">{errors.name}</FieldError>
+          </Field>
 
-            <Field data-invalid={Boolean(errors.leader)}>
-              <FieldLabel htmlFor="group-leader">Group leader</FieldLabel>
-              <NativeSelect id="group-leader" value={leaderId} onChange={e => setLeaderId(e.target.value)} aria-invalid={Boolean(errors.leader)} aria-describedby={errors.leader ? 'group-leader-error' : leaderMovesFrom || leaderDeleted ? 'group-leader-hint' : undefined}>
-                <NativeSelectOption value="">No leader</NativeSelectOption>
-                {people.map(p => {
-                  const other = otherGroup(p);
-                  return <NativeSelectOption key={p.id} value={p.id}>{p.name}{other ? ` (in ${other})` : ''}</NativeSelectOption>;
-                })}
-              </NativeSelect>
-              {leaderDeleted && !leaderMovesFrom && !errors.leader && <FieldDescription id="group-leader-hint">The previous leader's account was deleted.</FieldDescription>}
-              {leaderMovesFrom && <FieldDescription id="group-leader-hint">Currently in: {leaderMovesFrom}. Saving moves them to this group.</FieldDescription>}
-              <FieldError id="group-leader-error">{errors.leader}</FieldError>
-            </Field>
-
-            <PeoplePicker
-              legend="Trainers"
-              people={users.filter(u => u.role === UserRole.TRAINER)}
-              selectedIds={trainerIds}
-              onToggle={id => setTrainerIds(prev => toggle(prev, id))}
-              search={{ label: 'Search trainers by name or email', placeholder: 'Search trainers...' }}
-              empty="No trainers found."
-              hint={trainersBefore.length > 0 && trainerIds.length === 0 && (
-                // The API can swap a group's trainers but not remove the last one, so say so before they save.
-                <p role="status" className="text-sm text-warning">
-                  A group can't go back to having no trainers. Saving now keeps {trainersBefore.map(t => t.name).join(', ')}.
-                </p>
-              )}
-            />
-          </div>
+          <Field data-invalid={Boolean(errors.leader)}>
+            <FieldLabel htmlFor="group-leader">Group leader</FieldLabel>
+            <NativeSelect id="group-leader" value={leaderId} onChange={e => setLeaderId(e.target.value)} aria-invalid={Boolean(errors.leader)} aria-describedby={errors.leader ? 'group-leader-error' : leaderMovesFrom || leaderDeleted ? 'group-leader-hint' : undefined}>
+              <NativeSelectOption value="">No leader</NativeSelectOption>
+              {people.map(p => {
+                const other = otherGroup(p);
+                return <NativeSelectOption key={p.id} value={p.id}>{p.name}{other ? ` (in ${other})` : ''}</NativeSelectOption>;
+              })}
+            </NativeSelect>
+            {leaderDeleted && !leaderMovesFrom && !errors.leader && <FieldDescription id="group-leader-hint">The previous leader's account was deleted.</FieldDescription>}
+            {leaderMovesFrom && <FieldDescription id="group-leader-hint">Currently in: {leaderMovesFrom}. Saving moves them to this group.</FieldDescription>}
+            <FieldError id="group-leader-error">{errors.leader}</FieldError>
+          </Field>
 
           <PeoplePicker
-            legend="Agents"
-            people={people.filter(p => p.id !== leaderId)}
-            selectedIds={memberIds}
-            onToggle={id => setMemberIds(prev => toggle(prev, id))}
-            search={{ label: 'Search agents by name or email', placeholder: 'Search agents...' }}
-            empty="No agents found."
-            hint={leaderId && <p className="text-sm text-muted-foreground">The leader is included automatically.</p>}
-            note={(person, selected) => {
-              const other = otherGroup(person);
-              if (!other) return null;
-              return selected ? `Currently in: ${other}. Will move to this group.` : `Currently in: ${other}`;
-            }}
+            legend="Trainers"
+            people={users.filter(u => u.role === UserRole.TRAINER)}
+            selectedIds={trainerIds}
+            onToggle={id => setTrainerIds(prev => toggle(prev, id))}
+            search={{ label: 'Search trainers by name or email', placeholder: 'Search trainers...' }}
+            empty="No trainers found."
+            hint={trainersBefore.length > 0 && trainerIds.length === 0 && (
+              // The API can swap a group's trainers but not remove the last one, so say so before they save.
+              <p role="status" className="text-sm text-warning">
+                A group can't go back to having no trainers. Saving now keeps {trainersBefore.map(t => t.name).join(', ')}.
+              </p>
+            )}
           />
         </div>
-      </DialogBody>
-      {errors.form && <FieldError className="border-t px-5 pt-4">{errors.form}</FieldError>}
-      <DialogFooter className={errors.form ? 'border-t-0' : undefined}>
-        <DialogClose asChild><Button type="button" variant="outline">Cancel</Button></DialogClose>
-        <Button type="submit" disabled={saving}>{saving ? 'Saving…' : group ? 'Save group' : 'Create group'}</Button>
-      </DialogFooter>
-    </form>
+
+        <PeoplePicker
+          legend="Agents"
+          people={people.filter(p => p.id !== leaderId)}
+          selectedIds={memberIds}
+          onToggle={id => setMemberIds(prev => toggle(prev, id))}
+          search={{ label: 'Search agents by name or email', placeholder: 'Search agents...' }}
+          empty="No agents found."
+          hint={leaderId && <p className="text-sm text-muted-foreground">The leader is included automatically.</p>}
+          note={(person, selected) => {
+            const other = otherGroup(person);
+            if (!other) return null;
+            return selected ? `Currently in: ${other}. Will move to this group.` : `Currently in: ${other}`;
+          }}
+        />
+      </div>
+    </FormDialog>
   );
 };
 
@@ -224,7 +220,6 @@ const GroupManagement: React.FC = () => {
 
   const [formOpen, setFormOpen] = useState(false);
   const [formGroup, setFormGroup] = useState<Group | null>(null);
-  const opener = useRef<HTMLElement | null>(null);
 
   // Groups and people come from two requests. With either one missing, the form would open without
   // the group's real trainers and members, and saving it could change them. So both must load.
@@ -314,19 +309,9 @@ const GroupManagement: React.FC = () => {
         </>
       )}
 
-      <Dialog open={formOpen} onOpenChange={setFormOpen}>
-        {/* Only its own buttons close the form, so a stray click or key can't throw away the choices made. */}
-        <DialogContent
-          className="sm:max-w-3xl"
-          onInteractOutside={e => e.preventDefault()}
-          onEscapeKeyDown={e => e.preventDefault()}
-          // Radix gives focus back to a DialogTrigger only, and this dialog opens without one.
-          onOpenAutoFocus={() => { opener.current = document.activeElement as HTMLElement | null; }}
-          onCloseAutoFocus={e => { e.preventDefault(); opener.current?.focus(); }}
-        >
-          <GroupForm group={formGroup} groups={groups} users={users} onSaved={() => { setFormOpen(false); fetchData(); }} />
-        </DialogContent>
-      </Dialog>
+      {formOpen && (
+        <GroupForm group={formGroup} groups={groups} users={users} onSaved={() => { setFormOpen(false); fetchData(); }} onClose={() => setFormOpen(false)} />
+      )}
     </div>
   );
 };
