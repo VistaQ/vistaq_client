@@ -175,6 +175,29 @@ describe('Coaching — attendance', () => {
     await screen.findByText('Not Mine');
     await waitFor(() => expect(marked).toEqual(['mine']));
   });
+
+  it('reloads the list once after marking several sessions, even when one of them fails', async () => {
+    const calls: string[] = [];
+    const ended = { start_date: at(-10 * HOUR), end_date: at(-9 * HOUR) };
+    const marks = () => calls.filter(c => c !== 'list');
+    loginAs('mdrt_stars_trainer');
+    server.use(
+      http.get('/api/coaching-sessions', () => {
+        calls.push('list');
+        const title = marks().length === 3 ? 'After Marking' : 'Before Marking';
+        return HttpResponse.json({ success: true, data: ['a', 'b', 'c'].map(id => makeSession({ ...ended, id, title })) });
+      }),
+      http.post('/api/coaching-sessions/:id/mark-non-attendees', ({ params }) => {
+        calls.push(params.id as string);
+        return params.id === 'b' ? HttpResponse.json({ message: 'boom' }, { status: 500 }) : HttpResponse.json({ success: true });
+      }),
+    );
+    renderWithProviders(<Coaching />);
+
+    expect(await screen.findAllByText('After Marking')).toHaveLength(3);
+    expect(marks()).toEqual(['a', 'b', 'c']);
+    expect(calls.slice(calls.lastIndexOf('c') + 1)).toEqual(['list']);
+  });
 });
 
 describe('Coaching: what an agent sees', () => {

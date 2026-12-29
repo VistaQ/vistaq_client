@@ -478,15 +478,15 @@ const Coaching: React.FC = () => {
   const processedEndedSessions = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!currentUser) return;
-    coachingSessions.forEach(session => {
-      // Only the session's managers may mark it (the API answers 403 to anyone else), and
-      // when everyone joined there is no one to mark.
-      if (!canManageSession(currentUser, session.created_by) || session.attendance_joined >= session.attendance_total) return;
-      if (isSessionEnded(session) && session.status !== 'cancelled' && !processedEndedSessions.current.has(session.id)) {
-        processedEndedSessions.current.add(session.id);
-        markNonAttendees(session.id).catch(e => console.error('[Coaching] markNonAttendees:', e));
-      }
-    });
+    // Only a session's managers may mark it (the API answers 403 to anyone else), and
+    // when everyone joined there is no one to mark.
+    const toMark = coachingSessions
+      .filter(s => canManageSession(currentUser, s.created_by) && s.attendance_joined < s.attendance_total)
+      .filter(s => isSessionEnded(s) && s.status !== 'cancelled' && !processedEndedSessions.current.has(s.id))
+      .map(s => s.id);
+    if (toMark.length === 0) return;
+    toMark.forEach(id => processedEndedSessions.current.add(id));
+    markNonAttendees(toMark);
   }, [coachingSessions, currentUser?.id]);
 
   if (!currentUser) return null;

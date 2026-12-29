@@ -48,7 +48,8 @@ interface DataContextType {
   addCoachingSession: (session: CoachingSessionCreateBody) => Promise<void>;
   updateCoachingSession: (id: string, updates: CoachingSessionUpdateBody) => Promise<void>;
   joinCoachingSession: (sessionId: string) => Promise<void>;
-  markNonAttendees: (sessionId: string) => Promise<void>;
+  /** Marks everyone who never joined these ended sessions, then reloads the list once. */
+  markNonAttendees: (sessionIds: string[]) => Promise<void>;
   refetchCoachingSessions: () => Promise<void>;
 
   // Sales Reports (ETL)
@@ -464,9 +465,10 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     await fetchCoachingSessions();
   };
 
-  const markNonAttendees = async (sessionId: string) => {
-    await apiCall(`/coaching-sessions/${sessionId}/mark-non-attendees`, { method: 'POST' });
-    await fetchCoachingSessions();
+  const markNonAttendees = async (sessionIds: string[]) => {
+    const marks = await Promise.allSettled(sessionIds.map(id => apiCall(`/coaching-sessions/${id}/mark-non-attendees`, { method: 'POST' })));
+    marks.forEach(mark => { if (mark.status === 'rejected') console.error('[DataContext] markNonAttendees:', mark.reason); });
+    if (marks.some(mark => mark.status === 'fulfilled')) await fetchCoachingSessions();
   };
 
   return (
