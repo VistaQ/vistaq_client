@@ -293,7 +293,7 @@ const Group: React.FC = () => {
         {!isLoading && !groupDetailError && !agent && (
           <Card><EmptyState icon={Users} title="This agent isn't in the group">They may have moved to another group. Go back to pick someone else.</EmptyState></Card>
         )}
-        {(isLoading || agent) && <StatStrip className="lg:grid-cols-3" loading={isLoading} stats={yearStats(agent ? agentFigures(agent) : null)} />}
+        {(isLoading || agent) && <StatStrip loading={isLoading} stats={yearStats(agent ? agentFigures(agent) : null)} />}
         {agent && <MonthPipeline agent={agent} />}
       </div>
     );
@@ -313,7 +313,6 @@ const Group: React.FC = () => {
       {groupDetailError ? <LoadError title="This group's figures didn't load" onRetry={retry} /> : (
         <>
           <StatStrip
-            className="lg:grid-cols-3"
             loading={isLoading}
             stats={yearStats(ytd ? { prospects: ytd.prospects, appointments: ytd.appointments_set, meetings: ytd.sales_meetings, noc: ytd.sales_noc, ace: ytd.sales_ace } : null)}
           />
