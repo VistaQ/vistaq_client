@@ -39,4 +39,24 @@ describe('App', () => {
 
     expect(await screen.findByRole('heading', { level: 1, name: /prospects/i })).toBeInTheDocument();
   });
+
+  it.each<[string, UserKey]>([
+    ['agent', 'mdrt_stars_agent'],
+    ['group leader', 'mdrt_stars_leader'],
+    ['trainer', 'mdrt_stars_trainer'],
+    ['master trainer', 'masterTrainer1'],
+  ])('sends the %s who opens /import to the dashboard', async (_role, userKey) => {
+    openApp(userKey, '/import');
+
+    const menu = await screen.findByRole('navigation', { name: 'Main' });
+
+    expect(await within(menu).findByRole('link', { name: 'Dashboard', current: 'page' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Import Data' })).not.toBeInTheDocument();
+  });
+
+  it('opens /import for an admin', async () => {
+    openApp('admin', '/import');
+
+    expect(await screen.findByRole('heading', { name: 'Import Data' })).toBeInTheDocument();
+  });
 });

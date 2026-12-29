@@ -1,7 +1,6 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { useData } from '../context/DataContext';
-import { useAuth } from '../context/AuthContext';
-import { Prospect, ProspectStage, ReportJobResult, UploadAuditEntry, UserRole, AgentCode } from '../types';
+import { Prospect, ProspectStage, ReportJobResult, UploadAuditEntry, AgentCode } from '../types';
 import { Download, FileSpreadsheet, History, TriangleAlert } from 'lucide-react';
 import { parseCSV } from '../utils/exportUtils';
 import { apiCall } from '../services/apiClient';
@@ -128,11 +127,9 @@ const SkippedRows: React.FC<{ heading: string; rows: { id: string; reason: strin
 // ─── main component ───────────────────────────────────────────────────────────
 
 const Import: React.FC = () => {
-  const { currentUser } = useAuth();
   const { importProspects, refetchSalesReports } = useData();
 
-  const isAdmin = currentUser?.role === UserRole.ADMIN;
-  const [activeTab, setActiveTab] = useState<'prospects' | 'sales-report' | 'agent-codes'>(isAdmin ? 'sales-report' : 'prospects');
+  const [activeTab, setActiveTab] = useState<'prospects' | 'sales-report' | 'agent-codes'>('sales-report');
 
   // ─── Agent Codes tab state ─────────────────────────────────────────────────
   const [agentCodesInput, setAgentCodesInput] = useState('');
@@ -272,7 +269,7 @@ const Import: React.FC = () => {
   };
 
   useEffect(() => {
-    if (activeTab === 'sales-report' && isAdmin) fetchHistory();
+    if (activeTab === 'sales-report') fetchHistory();
   }, [activeTab, etlYear]);
 
   // Stops the status polling when the page closes.
@@ -480,19 +477,16 @@ const Import: React.FC = () => {
     <div className="flex flex-col gap-6">
       <PageHeader title="Import Data" description="Bulk upload data into VistaQ." />
 
-      {/* Only admins have more than one kind of import, so nobody else sees tabs. */}
-      {!isAdmin ? prospectsPanel : (
-        <Tabs value={activeTab} onValueChange={tab => setActiveTab(tab as typeof activeTab)} className="gap-6">
-          <TabsList aria-label="What to import">
-            <TabsTrigger value="prospects">Prospects</TabsTrigger>
-            <TabsTrigger value="sales-report">Sales report</TabsTrigger>
-            <TabsTrigger value="agent-codes">Agent codes</TabsTrigger>
-          </TabsList>
-          <TabsContent value="prospects">{prospectsPanel}</TabsContent>
-          <TabsContent value="sales-report" className="flex flex-col gap-6">{salesReportPanel}</TabsContent>
-          <TabsContent value="agent-codes">{agentCodesPanel}</TabsContent>
-        </Tabs>
-      )}
+      <Tabs value={activeTab} onValueChange={tab => setActiveTab(tab as typeof activeTab)} className="gap-6">
+        <TabsList aria-label="What to import">
+          <TabsTrigger value="prospects">Prospects</TabsTrigger>
+          <TabsTrigger value="sales-report">Sales report</TabsTrigger>
+          <TabsTrigger value="agent-codes">Agent codes</TabsTrigger>
+        </TabsList>
+        <TabsContent value="prospects">{prospectsPanel}</TabsContent>
+        <TabsContent value="sales-report" className="flex flex-col gap-6">{salesReportPanel}</TabsContent>
+        <TabsContent value="agent-codes">{agentCodesPanel}</TabsContent>
+      </Tabs>
     </div>
   );
 };

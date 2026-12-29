@@ -96,7 +96,7 @@ const App: React.FC = () => {
                       <Route path="group-sales-report" element={<GroupSalesReport />} />
                       <Route path="sales-report" element={<SalesReport />} />
                       <Route path="reports" element={<Reports />} />
-                      <Route path="import" element={<Import />} />
+                      <Route path="import" element={<AdminRoute><Import /></AdminRoute>} />
                       <Route path="profile" element={<Profile />} />
                       <Route path="tutorials" element={<Tutorials />} />
                       <Route path="notifications" element={<Notifications />} />

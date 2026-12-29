@@ -74,7 +74,7 @@ Key permission rules applied consistently across the codebase:
 | Prospect add/edit/delete | ❌ (view only) | ❌ | ❌ | ✅ (own group) | ✅ (own) |
 | Export Excel | ✅ | ❌ | ❌ | ✅ | ✅ |
 | View prospects | ✅ all | ✅ all | ✅ managed groups | ✅ own group | ✅ own |
-| Admin pages (`/users`, `/admin-groups`, `/admin-rewards`) | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Admin pages (`/users`, `/admin-groups`, `/admin-rewards`, `/import`) | ✅ | ❌ | ❌ | ❌ | ❌ |
 | My Sales / My Points | ❌ | ❌ | ❌ | ✅ | ✅ |
 
 Admins only view prospects (decided 2026-12-29). The backend refuses their edits. It would accept a delete, but the page doesn't offer one.
