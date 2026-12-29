@@ -97,7 +97,9 @@ const GroupForm: React.FC<GroupFormProps> = ({ group, groups, users, onSaved }) 
   const trainersBefore = group ? trainersOf(users, group.id) : [];
 
   const [name, setName] = useState(group?.name ?? '');
-  const [leaderId, setLeaderId] = useState(group?.leader_id ?? '');
+  // Deleting a user leaves their id on the group they led. Sending it back makes the API refuse the whole save.
+  const leaderDeleted = Boolean(group?.leader_id) && !users.some(u => u.id === group?.leader_id);
+  const [leaderId, setLeaderId] = useState(leaderDeleted ? '' : group?.leader_id ?? '');
   const [trainerIds, setTrainerIds] = useState<string[]>(trainersBefore.map(t => t.id));
   const [memberIds, setMemberIds] = useState<string[]>(() => {
     if (!group) return [];
@@ -120,7 +122,7 @@ const GroupForm: React.FC<GroupFormProps> = ({ group, groups, users, onSaved }) 
       document.getElementById('group-name')?.focus();
       return;
     }
-    if (group?.leader_id && !leaderId) {
+    if (group?.leader_id && !leaderDeleted && !leaderId) {
       setErrors({ leader: "A group can't go back to having no leader. Choose another leader." });
       document.getElementById('group-leader')?.focus();
       return;
@@ -133,7 +135,10 @@ const GroupForm: React.FC<GroupFormProps> = ({ group, groups, users, onSaved }) 
       if (group?.id) await updateGroup(group.id, name, leaderId, trainerIds, finalMemberIds);
       else await addGroup(name, leaderId, trainerIds, finalMemberIds);
     } catch (err: any) {
-      setErrors({ form: err?.message || 'Failed to save the group. Please try again.' });
+      setErrors(leaderDeleted && leaderId && err?.status === 404
+        // The API looks up the old leader to change their role, and there is nobody to find.
+        ? { leader: 'A new leader can\'t be set yet, because the previous one\'s account was deleted. Choose "No leader" to save the rest.' }
+        : { form: err?.message || 'Failed to save the group. Please try again.' });
       setSaving(false);
       return;
     }
@@ -157,13 +162,14 @@ const GroupForm: React.FC<GroupFormProps> = ({ group, groups, users, onSaved }) 
 
             <Field data-invalid={Boolean(errors.leader)}>
               <FieldLabel htmlFor="group-leader">Group leader</FieldLabel>
-              <NativeSelect id="group-leader" value={leaderId} onChange={e => setLeaderId(e.target.value)} aria-invalid={Boolean(errors.leader)} aria-describedby={errors.leader ? 'group-leader-error' : leaderMovesFrom ? 'group-leader-hint' : undefined}>
+              <NativeSelect id="group-leader" value={leaderId} onChange={e => setLeaderId(e.target.value)} aria-invalid={Boolean(errors.leader)} aria-describedby={errors.leader ? 'group-leader-error' : leaderMovesFrom || leaderDeleted ? 'group-leader-hint' : undefined}>
                 <NativeSelectOption value="">No leader</NativeSelectOption>
                 {people.map(p => {
                   const other = otherGroup(p);
                   return <NativeSelectOption key={p.id} value={p.id}>{p.name}{other ? ` (in ${other})` : ''}</NativeSelectOption>;
                 })}
               </NativeSelect>
+              {leaderDeleted && !leaderMovesFrom && !errors.leader && <FieldDescription id="group-leader-hint">The previous leader's account was deleted.</FieldDescription>}
               {leaderMovesFrom && <FieldDescription id="group-leader-hint">Currently in: {leaderMovesFrom}. Saving moves them to this group.</FieldDescription>}
               <FieldError id="group-leader-error">{errors.leader}</FieldError>
             </Field>

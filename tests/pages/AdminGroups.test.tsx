@@ -74,7 +74,7 @@ describe('AdminGroups', () => {
       ({ id, name, email: `${id}@test.com`, role, group_id, managed_group_ids, status: 'active' });
 
     /** Falcons has a leader, a trainer and one agent. Two more agents are in Eagles. */
-    async function openFalcons() {
+    async function openFalcons({ leaderDeleted = false } = {}) {
       const saved: unknown[] = [];
       server.use(
         http.get('/api/groups', () => HttpResponse.json({ success: true, data: [
@@ -83,7 +83,7 @@ describe('AdminGroups', () => {
         ] })),
         http.get('/api/users', () => HttpResponse.json({ success: true, data: [
           person('eve', 'Eve Tan', 'agent', 'g2'), person('fay', 'Fay Lim', 'agent', 'g2'),
-          person('lead', 'Lee Leader', 'group_leader', 'g1'), person('amy', 'Amy Agent', 'agent', 'g1'),
+          ...(leaderDeleted ? [] : [person('lead', 'Lee Leader', 'group_leader', 'g1')]), person('amy', 'Amy Agent', 'agent', 'g1'),
           person('tom', 'Tom Trainer', 'trainer', null, ['g1']),
         ] })),
         http.put('/api/groups/:id', async ({ request }) => { saved.push(await request.json()); return HttpResponse.json({ success: true, data: {} }); }),
@@ -125,6 +125,30 @@ describe('AdminGroups', () => {
       await userEvent.click(dialog.getByRole('button', { name: 'Save group' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
       expect(saved).toEqual([{ name: 'Falcons', leader_id: 'fay', trainer_ids: ['tom'], member_ids: ['lead', 'amy', 'fay'] }]);
+    });
+
+    describe('whose leader was deleted', () => {
+      it('saves its other details without the deleted person', async () => {
+        const { saved, dialog } = await openFalcons({ leaderDeleted: true });
+        expect(dialog.getByLabelText('Group leader')).toHaveDisplayValue('No leader');
+        expect(dialog.getByLabelText('Group leader')).toHaveAccessibleDescription(/previous leader's account was deleted/i);
+
+        await userEvent.click(dialog.getByRole('checkbox', { name: /Eve Tan/ }));
+        await userEvent.click(dialog.getByRole('button', { name: 'Save group' }));
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(saved).toEqual([{ name: 'Falcons', trainer_ids: ['tom'], member_ids: ['amy', 'eve'] }]);
+      });
+
+      it('explains why a new leader is refused', async () => {
+        const { dialog } = await openFalcons({ leaderDeleted: true });
+        server.use(http.put('/api/groups/:id', () => HttpResponse.json({ success: false, message: 'User not found' }, { status: 404 })));
+
+        await userEvent.selectOptions(dialog.getByLabelText('Group leader'), 'amy');
+        await userEvent.click(dialog.getByRole('button', { name: 'Save group' }));
+
+        expect(await dialog.findByRole('alert')).toHaveTextContent(/Choose "No leader" to save the rest/);
+      });
     });
   });
 
