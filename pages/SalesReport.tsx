@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
 import { SalesReport as SalesReportType, MONTH_LABELS, UserRole } from '../types';
 import { formatNumber, formatRM } from '../utils/format';
+import { findPendingMonths, pendingMonthsLabel, yearToDateLabel } from '../utils/salesMonths';
 import { ChevronDown, Download } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
@@ -228,13 +229,7 @@ const SalesReportPage: React.FC = () => {
 
   const isYtd = period === 'ytd';
 
-  // The API sends 0 both for "no sales" and for a month nobody has uploaded. A month is only taken
-  // as not uploaded when every figure is 0 and it was still running when the report was last written.
-  const importedMonth = (myReport?.imported_at ?? '').slice(0, 7);
-  const pendingMonths = MONTH_LABELS.slice(0, n).flatMap((_, idx) => {
-    const noFigures = !!myReport && [myReport.month_fyct, myReport.month_fyc, myReport.month_ace, myReport.month_noc].every(m => !m?.[idx]);
-    return noFigures && importedMonth && `${selectedYear}-${String(idx + 1).padStart(2, '0')}` >= importedMonth ? [idx] : [];
-  });
+  const pendingMonths = findPendingMonths(myReport ? [myReport] : [], selectedYear, n);
 
   // ─── Prospect data ────────────────────────────────────────────────────────
   // Agent drill-down: only that agent's prospects (server RLS already limits what
@@ -766,11 +761,9 @@ const SalesReportPage: React.FC = () => {
 
   // ─── what the screen shows ────────────────────────────────────────────────
   const month = MONTH_LABELS[n - 1];
-  const yearToDate = n === 1 ? `Jan ${selectedYear}` : periodLabel;
+  const yearToDate = yearToDateLabel(selectedYear, n);
   const shownPeriod = isYtd ? yearToDate : `${month} ${selectedYear}`;
-  const pendingLabel = pendingMonths.length === 0 ? '' : pendingMonths.length === 1
-    ? MONTH_LABELS[pendingMonths[0]]
-    : `${MONTH_LABELS[pendingMonths[0]]}–${MONTH_LABELS[pendingMonths[pendingMonths.length - 1]]}`;
+  const pendingLabel = pendingMonthsLabel(pendingMonths);
 
   const noSalesShort = salesFailed ? 'Sales figures are not available right now.' : `No sales data for ${selectedYear} yet.`;
   const noSalesText = salesFailed ? noSalesShort : `${noSalesShort} ${viewedAgentId ? 'Figures show here once a sales report has been uploaded.' : 'Contact your admin to upload the monthly sales report.'}`;

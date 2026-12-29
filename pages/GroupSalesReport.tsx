@@ -5,6 +5,7 @@ import { useData } from '../context/DataContext';
 import { UserRole, SalesReport as SalesReportType, Group, MONTH_LABELS } from '../types';
 import { apiCall } from '../services/apiClient';
 import { formatNumber, formatRM } from '../utils/format';
+import { findPendingMonths, monthlyTotals, pendingMonthsLabel, yearToDateLabel } from '../utils/salesMonths';
 import { BarChart2, ChevronDown, ChevronRight, Download, Lock, SearchX } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { cn } from '@/lib/utils';
@@ -141,7 +142,6 @@ const GroupSalesReport: React.FC = () => {
   const loadFailed = !isLoading && salesReportsError;
   const hasData = !isLoading && allReports.length > 0;
   const n = selectedMonth;
-  const periodLabel = `Jan–${MONTH_LABELS[n - 1]} ${selectedYear}`;
 
   const sum = (r: SalesReportType, key: 'month_fyct' | 'month_fyc' | 'month_ace' | 'month_noc') =>
     (r[key] ?? []).slice(0, n).reduce((s, v) => s + v, 0);
@@ -200,19 +200,16 @@ const GroupSalesReport: React.FC = () => {
 
   // ── Monthly trend data ───────────────────────────────────────────────────
 
-  // The API sends 0 both for "no sales" and for a month nobody has uploaded. A month is only taken as
-  // not uploaded when nobody has a figure and it was still running when the reports were last written.
-  const importedMonth = allReports.reduce((latest, r) => (r.imported_at > latest ? r.imported_at : latest), '').slice(0, 7);
-  const pendingMonths = MONTH_LABELS.slice(0, n).flatMap((_, idx) => {
-    const noFigures = allReports.every(r => [r.month_fyct, r.month_fyc, r.month_ace, r.month_noc].every(m => !m?.[idx]));
-    return noFigures && importedMonth && `${selectedYear}-${String(idx + 1).padStart(2, '0')}` >= importedMonth ? [idx] : [];
-  });
-
-  const monthlyTrend: TrendPoint[] = MONTH_LABELS.slice(0, n).map((month, idx) => {
-    const total = (key: 'month_fyct' | 'month_fyc' | 'month_ace' | 'month_noc') =>
-      pendingMonths.includes(idx) ? null : reports.reduce((s, r) => s + (r[key]?.[idx] ?? 0), 0);
-    return { month, fyct: total('month_fyct'), fyc: total('month_fyc'), ace: total('month_ace'), noc: total('month_noc') };
-  });
+  const pendingMonths = findPendingMonths(allReports, selectedYear, n);
+  const byMonth = {
+    fyct: monthlyTotals(reports, 'month_fyct', n, pendingMonths),
+    fyc: monthlyTotals(reports, 'month_fyc', n, pendingMonths),
+    ace: monthlyTotals(reports, 'month_ace', n, pendingMonths),
+    noc: monthlyTotals(reports, 'month_noc', n, pendingMonths),
+  };
+  const monthlyTrend: TrendPoint[] = MONTH_LABELS.slice(0, n).map((month, idx) => (
+    { month, fyct: byMonth.fyct[idx], fyc: byMonth.fyc[idx], ace: byMonth.ace[idx], noc: byMonth.noc[idx] }
+  ));
 
   // ── Downloads (ETL-standard format) ─────────────────────────────────────
 
@@ -272,10 +269,8 @@ const GroupSalesReport: React.FC = () => {
   };
 
   // ─── what the screen shows ────────────────────────────────────────────────
-  const yearToDate = n === 1 ? `Jan ${selectedYear}` : periodLabel;
-  const pendingLabel = pendingMonths.length === 0 ? '' : pendingMonths.length === 1
-    ? MONTH_LABELS[pendingMonths[0]]
-    : `${MONTH_LABELS[pendingMonths[0]]}–${MONTH_LABELS[pendingMonths[pendingMonths.length - 1]]}`;
+  const yearToDate = yearToDateLabel(selectedYear, n);
+  const pendingLabel = pendingMonthsLabel(pendingMonths);
   const drilledIn = !isOverview && multiGroup;
   // Without the user list nobody can be matched to a group, and everyone lands in "Unassigned".
   const groupsKnown = users.length > 0;
