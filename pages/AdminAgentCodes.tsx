@@ -338,7 +338,7 @@ const AdminAgentCodes: React.FC = () => {
 
       {/* Delete confirm dialog */}
       {confirmDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+        <div className="fixed inset-0 !mt-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
           <div className="bg-white rounded-xl shadow-xl w-full max-w-sm overflow-hidden">
             <div className="px-6 py-4 bg-red-600 flex justify-between items-center">
               <h3 className="font-semibold text-white">Delete Agent Code</h3>

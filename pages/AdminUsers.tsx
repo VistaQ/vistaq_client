@@ -307,7 +307,7 @@ const AdminUsers: React.FC = () => {
 
       {/* Deactivate Confirmation Modal */}
       {confirmDeactivateId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true">
+        <div className="fixed inset-0 !mt-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true">
           <div className="bg-white rounded-xl shadow-xl w-full max-w-sm overflow-hidden">
             <div className="px-6 py-4 bg-amber-500 flex justify-between items-center">
               <h3 className="font-semibold text-white">Deactivate User</h3>
@@ -327,7 +327,7 @@ const AdminUsers: React.FC = () => {
       {/* Add/Edit Modal */}
       {/* Delete Confirmation Modal */}
       {confirmDeleteId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-label="Confirm Delete">
+        <div className="fixed inset-0 !mt-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-label="Confirm Delete">
           <div className="bg-white rounded-xl shadow-xl w-full max-w-sm overflow-hidden animate-in fade-in zoom-in duration-200">
             <div className="px-6 py-4 bg-red-600 flex justify-between items-center">
               <h3 className="font-semibold text-white">Delete User</h3>
@@ -345,7 +345,7 @@ const AdminUsers: React.FC = () => {
       )}
 
       {isModalOpen && editingUser && (
-         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-label={editingUser.id ? 'Edit User' : 'Add New User'}>
+         <div className="fixed inset-0 !mt-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-label={editingUser.id ? 'Edit User' : 'Add New User'}>
             <div className="bg-white rounded-xl shadow-xl w-full max-w-lg overflow-hidden animate-in fade-in zoom-in duration-200 max-h-[90vh] flex flex-col">
                <div className="px-6 py-4 bg-blue-600 flex justify-between items-center flex-shrink-0">
                   <h3 className="font-semibold text-white">{editingUser.id ? 'Edit User' : 'Add New User'}</h3>

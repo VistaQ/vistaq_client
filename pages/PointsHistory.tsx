@@ -421,7 +421,7 @@ const PointsHistory: React.FC = () => {
       {/* ── History Modal ──────────────────────────────────────────────────────── */}
       {historyCategory && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4 bg-black/40"
+          className="fixed inset-0 !mt-0 z-50 flex items-end sm:items-center justify-center p-4 bg-black/40"
           onClick={() => setHistoryCategory(null)}
         >
           <div
