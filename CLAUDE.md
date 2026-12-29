@@ -25,7 +25,9 @@ npm run test -- tests/pages/Prospects.test.tsx
 
 ## Architecture
 
-**Stack:** React 19 SPA, Vite 6, TypeScript, Tailwind CSS (loaded via CDN in `index.html` — not npm). No SSR, no server components.
+**Stack:** React 19 SPA, Vite 6, TypeScript, Tailwind CSS v4 (`@tailwindcss/vite`) with shadcn/ui on Radix. No SSR, no server components.
+
+**UI work:** read `DESIGN.md` before changing any screen. It says which component to use for what, and what each colour means.
 
 **Deployment:** Vercel (Singapore). Branch workflow: `feat/*` → `staging` → `main` (production). Always create a feature branch; never commit directly to `staging`.
 
@@ -54,7 +56,7 @@ Registering returns no token, so `pages/Signup.tsx` requests a code and hands ov
 
 Two global React Contexts, both defined at the root in `App.tsx`:
 
-- **`AuthContext`** (`context/AuthContext.tsx`) — current user, sign-in/logout/register, user/group CRUD, global notification toast. Uses `useNavigate` internally, so every component tree wrapping `AuthProvider` must also be inside a Router.
+- **`AuthContext`** (`context/AuthContext.tsx`) — current user, sign-in/logout/register, user/group CRUD, global notification toast (`showNotification()`). Uses `useNavigate` internally, so every component tree wrapping `AuthProvider` must also be inside a Router.
 - **`DataContext`** (`context/DataContext.tsx`) — prospects, events, coaching sessions, dashboard stats, group stats, badge tiers, point config. Fetches on mount; the `getProspectsByScope(user)` helper enforces role-based data isolation on the frontend (mirrors backend RLS).
 
 Both contexts read/write `localStorage` for the auth token and cached user object. Session is restored on mount via `GET /auth/me`.
@@ -124,9 +126,11 @@ function renderWithProviders(ui: React.ReactElement) {
 | `context/DataContext.tsx` | All app data (prospects, events, coaching, stats) |
 | `types.ts` | All domain types — wraps `types.generated.ts` |
 | `types.generated.ts` | Auto-generated from `openapi.yaml` — do not edit manually |
-| `constants/tokens.ts` | Design tokens and default badge tiers |
+| `index.css` | Colour, type and motion tokens |
+| `components/ui/`, `components/app/` | shadcn/ui components, and VistaQ's shared pieces built from them |
+| `constants/tokens.ts` | App version, calendar item styles and default badge tiers |
 | `components/ProspectCard.tsx` | Full prospect add/edit/view modal — owns all stage logic |
-| `components/Layout.tsx` | Sidebar nav with role-based item visibility |
+| `components/Layout.tsx` | Sidebar, phone tabs, and which nav items each role sees |
 | `utils/roleUtils.ts` | Role helper functions |
 
 ---
