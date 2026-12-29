@@ -58,38 +58,6 @@ async function uploadFile() {
   await userEvent.click(screen.getByRole('button', { name: /upload & process/i }));
 }
 
-describe('Import — prospects', () => {
-  const HEADERS = 'ID,Name,Phone,Group/Agent,Outcome,Reason,Product,Amount,Date';
-
-  async function importRows(...rows: string[]) {
-    loginAs('admin');
-    const { container } = render(
-      <MemoryRouter><AuthProvider><DataProvider><Import /></DataProvider></AuthProvider></MemoryRouter>
-    );
-    await userEvent.click(await screen.findByRole('tab', { name: 'Prospects' }));
-    const input = container.querySelector<HTMLInputElement>('input[type="file"][accept=".csv"]')!;
-    await userEvent.upload(input, new File([[HEADERS, ...rows].join('\n')], 'prospects.csv', { type: 'text/csv' }));
-  }
-
-  it('says how many records were saved, and why a row was skipped', async () => {
-    const saved: unknown[] = [];
-    server.use(http.put('/api/prospects/:id', ({ params }) => { saved.push(params.id); return HttpResponse.json({ success: true, data: {} }); }));
-    await importRows('p1,Ali Baba,+60123456789,a1,SUCCESSFUL,,Life,5000,2023-10-01', '', 'p2,,+60123456789,a1,,,,,');
-
-    expect(await screen.findByText('1 record imported')).toBeInTheDocument();
-    expect(screen.getByRole('row', { name: 'Row 4 Missing: Name.' })).toBeInTheDocument();
-    expect(saved).toEqual(['p1']);
-  });
-
-  it('says the import failed when the API refuses a record', async () => {
-    server.use(http.put('/api/prospects/:id', () => HttpResponse.json({ message: 'Prospect not found.' }, { status: 404 })));
-    await importRows('p1,Ali Baba,+60123456789,a1,SUCCESSFUL,,Life,5000,2023-10-01');
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('Prospect not found.');
-    expect(screen.queryByText(/imported$/)).not.toBeInTheDocument();
-  });
-});
-
 describe('Import — sales report upload', () => {
   it('starts the job, stores the file, submits it, then shows the result', async () => {
     const { calls, seen } = mockUpload({

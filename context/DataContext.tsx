@@ -11,7 +11,6 @@ interface DataContextType {
   events: Event[];
   addProspect: (body: ProspectCreateBody) => Promise<Prospect>;
   updateProspect: (id: string, updates: ProspectUpdateBody) => Promise<Prospect>;
-  importProspects: (newData: Prospect[]) => Promise<void>;
   getProspectsByScope: (user: User) => Prospect[];
   getGroupProspects: (groupId: string) => Prospect[];
   deleteProspect: (id: string) => Promise<void>;
@@ -371,26 +370,6 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     return updated;
   };
 
-  const importProspects = async (importedData: Prospect[]) => {
-    try {
-      for (const p of importedData) {
-        if (p.id) {
-          await apiCall(`/prospects/${p.id}`, { method: 'PUT', data: p });
-        } else {
-          await apiCall('/prospects', { method: 'POST', data: {
-            fullName: p.prospect_name || '',
-            email: p.prospect_email,
-            phoneNum: p.prospect_phone,
-          }});
-        }
-      }
-
-      await fetchProspects();
-    } catch (e) {
-      throw e;
-    }
-  };
-
   const deleteProspect = async (id: string) => {
     await apiCall(`/prospects/${id}`, { method: 'DELETE' });
     applySaved(list => list.filter(p => p.id !== id));
@@ -514,7 +493,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       isLoadingProspects, isLoadingEvents, isLoadingCoaching,
       eventsError, coachingError, prospectsError, dashboardStatsError, groupStatsError, salesReportsError, mySalesReportError,
       refetchProspects: fetchProspects,
-      addProspect, updateProspect, importProspects, deleteProspect,
+      addProspect, updateProspect, deleteProspect,
       getProspectsByScope, getGroupProspects, updateBadgeTiers,
       addEvent, updateEvent, deleteEvent, getEventsForUser, refetchEvents: fetchEvents,
       coachingSessions, addCoachingSession, updateCoachingSession, deleteCoachingSession,
