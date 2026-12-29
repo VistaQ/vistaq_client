@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { render, waitFor, act } from '@testing-library/react';
+import { render, screen, waitFor, act } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { loginAs } from '../mocks/auth';
 import { AuthProvider, useAuth } from '../../context/AuthContext';
@@ -39,30 +39,6 @@ describe('AuthContext', () => {
       expect(getAuth().currentUser!.id).toBe(user.id);
       expect(getAuth().isAuthenticated).toBe(true);
     });
-  });
-
-  it('clears localStorage when /auth/me returns 401 (invalid token)', async () => {
-    // Set up a token + user, but override /auth/me to return a non-401 error
-    // so apiClient doesn't redirect. Use 403 to simulate "invalid session"
-    // without triggering the 401 redirect in apiClient.
-    loginAs('admin');
-
-    // Override /auth/me to return 403 (avoiding apiClient's 401 redirect logic)
-    server.use(
-      http.get('/api/auth/me', () =>
-        HttpResponse.json({ message: 'Forbidden' }, { status: 403 })
-      )
-    );
-
-    const { getAuth } = renderAuth();
-
-    // AuthProvider catches the error from /auth/me and clears state
-    await waitFor(() => {
-      expect(getAuth().currentUser).toBeNull();
-    });
-
-    expect(localStorage.getItem('authToken')).toBeNull();
-    expect(localStorage.getItem('authUser')).toBeNull();
   });
 
   it('signs in with an emailed code and stores only the access token', async () => {
@@ -138,5 +114,81 @@ describe('AuthContext', () => {
     expect(getAuth().isAuthenticated).toBe(false);
     expect(localStorage.getItem('authToken')).toBeNull();
     expect(localStorage.getItem('authUser')).toBeNull();
+  });
+});
+
+/** Answers that say nothing about the sign-in itself. */
+const FAILURES: [string, () => Response][] = [
+  ['no connection', () => HttpResponse.error()],
+  ['a server error', () => HttpResponse.json({ message: 'boom' }, { status: 500 })],
+  ['maintenance', () => HttpResponse.json({ message: 'System under maintenance' }, { status: 503 })],
+  ['too many requests', () => HttpResponse.json({ message: 'Too Many Requests' }, { status: 429 })],
+  ['a refusal that is not about the account', () => HttpResponse.json({ message: 'Forbidden' }, { status: 403 })],
+  ['an answer that is not from the API', () => new HttpResponse('<html></html>', { status: 200 })],
+];
+const REJECTIONS: [string, () => Response][] = [
+  ['the sign-in is no longer valid', () => HttpResponse.json({ message: 'Unauthorized' }, { status: 401 })],
+  ['the account is deactivated', () => HttpResponse.json({ message: 'Account is inactive' }, { status: 403 })],
+];
+
+const signInCheck = (answer: () => Response, once = false) => server.use(http.get('/api/auth/me', answer, { once }));
+const returnToTab = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+
+function expectSignedOut(auth: ReturnType<typeof useAuth>) {
+  expect(auth.isAuthenticated).toBe(false);
+  expect(localStorage.getItem('authToken')).toBeNull();
+  expect(localStorage.getItem('authUser')).toBeNull();
+}
+
+describe('AuthContext — checking the sign-in when the app opens', () => {
+  it.each(FAILURES)('keeps the person signed in on %s', async (_, answer) => {
+    const user = loginAs('admin');
+    signInCheck(answer);
+    const { getAuth } = renderAuth();
+
+    // The page appears once the check is over.
+    expect(await screen.findByTestId('auth-consumer')).toHaveTextContent(user.name);
+    expect(getAuth().sessionModalState).toBeNull();
+    expect(localStorage.getItem('authToken')).toBe('test-token');
+    expect(JSON.parse(localStorage.getItem('authUser')!).id).toBe(user.id);
+  });
+
+  it.each(REJECTIONS)('signs the person out when %s', async (_, answer) => {
+    loginAs('admin');
+    signInCheck(answer);
+    const { getAuth } = renderAuth();
+
+    expect(await screen.findByTestId('auth-consumer')).toHaveTextContent('no-user');
+    expectSignedOut(getAuth());
+  });
+});
+
+describe('AuthContext — checking the sign-in on returning to the tab', () => {
+  it.each(FAILURES)('keeps the person signed in on %s, and checks again next time', async (_, answer) => {
+    const user = loginAs('admin');
+    const { getAuth } = renderAuth();
+    expect(await screen.findByTestId('auth-consumer')).toHaveTextContent(user.name);
+
+    // The second check only happens when the first one left the sign-in alone.
+    signInCheck(() => HttpResponse.json({ data: { ...user, name: 'Renamed Since' } }));
+    signInCheck(answer, true);
+    await returnToTab();
+    await returnToTab();
+
+    await waitFor(() => expect(screen.getByTestId('auth-consumer')).toHaveTextContent('Renamed Since'));
+    expect(getAuth().sessionModalState).toBeNull();
+    expect(localStorage.getItem('authToken')).toBe('test-token');
+  });
+
+  it.each(REJECTIONS)('ends the session when %s', async (_, answer) => {
+    const user = loginAs('admin');
+    const { getAuth } = renderAuth();
+    expect(await screen.findByTestId('auth-consumer')).toHaveTextContent(user.name);
+
+    signInCheck(answer);
+    await returnToTab();
+
+    await waitFor(() => expect(getAuth().sessionModalState).toBe('expired'));
+    expectSignedOut(getAuth());
   });
 });

@@ -2,7 +2,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { User, UserRole, Notification } from '../types';
-import { apiCall, withReference } from '../services/apiClient';
+import { apiCall, INACTIVE_ACCOUNT_MESSAGE, withReference, type Failure } from '../services/apiClient';
 
 // Session idle thresholds
 const IDLE_WARN_MS   = 25 * 60 * 1000; // 25 min of inactivity → show warning
@@ -42,6 +42,15 @@ const normalizeUser = (raw: any): User => ({
   ...raw,
   managedGroupIds: raw.managed_group_ids ?? [],
 });
+
+/**
+ * Whether the server turned the sign-in down: it is no longer valid (401), or the account is deactivated (403).
+ * Any other failure, such as a lost connection, says nothing about it, so the person stays signed in.
+ */
+const isSignInRejected = (error: unknown) => {
+  const { status, message } = (error as Failure) ?? {};
+  return status === 401 || (status === 403 && message === INACTIVE_ACCOUNT_MESSAGE);
+};
 
 export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const navigate = useNavigate();
@@ -140,7 +149,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         const fresh = normalizeUser(res.data);
         setCurrentUser(fresh);
         localStorage.setItem('authUser', JSON.stringify(fresh));
-      } catch {
+      } catch (e) {
+        if (!isSignInRejected(e)) return;
         clearIdleTimers();
         localStorage.removeItem('authToken');
         localStorage.removeItem('authUser');
@@ -175,7 +185,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             setCurrentUser(fresh);
             localStorage.setItem('authUser', JSON.stringify(fresh));
           })
-          .catch(() => {
+          .catch(e => {
+            if (!isSignInRejected(e)) return;
             localStorage.removeItem('authToken');
             localStorage.removeItem('authUser');
             setCurrentUser(null);
