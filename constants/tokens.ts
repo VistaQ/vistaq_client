@@ -7,7 +7,8 @@
 // ---------------------------------------------------------------------------
 // App Version
 // ---------------------------------------------------------------------------
-export const APP_VERSION = '3.0';
+/** A new version shows "What's new" once more to everyone, so update the list in WhatsNewModal with it. */
+export const APP_VERSION = '4.0';
 
 // ---------------------------------------------------------------------------
 // Calendar / Item Type Styles

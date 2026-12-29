@@ -16,6 +16,7 @@ import {
 import { PersonAvatar } from '@/components/app/PersonAvatar';
 import { useAuth } from '../context/AuthContext';
 import { User, UserRole } from '../types';
+import { APP_VERSION } from '../constants/tokens';
 import { useScrollRestoration } from '../hooks/useScrollRestoration';
 import WelcomeModal from './WelcomeModal';
 import WhatsNewModal from './WhatsNewModal';
@@ -131,7 +132,7 @@ const AppSidebar: React.FC = () => {
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => logout()}><LogOut aria-hidden /> Sign out</DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Version 3.0</DropdownMenuLabel>
+            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Version {APP_VERSION}</DropdownMenuLabel>
           </DropdownMenuContent>
         </DropdownMenu>
       </SidebarFooter>

@@ -7,7 +7,8 @@ import { server } from '../mocks/server';
 import { TEST_LOGIN_CODE } from '../mocks/handlers';
 import { AuthProvider } from '../../context/AuthContext';
 import Login from '../../pages/Login';
-import td from '../fixtures/testData.json';
+import td from '../fixtures/testData.json';import { APP_VERSION } from '../../constants/tokens';
+
 
 const AGENT_EMAIL = td.users.mdrt_stars_agent.email;
 
@@ -49,7 +50,7 @@ describe('Login — email step', () => {
 
   it('shows the version and the register and support links', async () => {
     renderLogin();
-    expect(await screen.findByText('Version 3.0')).toBeInTheDocument();
+    expect(await screen.findByText(`Version ${APP_VERSION}`)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /register as a new agent/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /contact support/i })).toBeInTheDocument();
   });

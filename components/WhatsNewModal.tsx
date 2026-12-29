@@ -19,31 +19,34 @@ const ALL_ROLES: UserRole[] = [
   UserRole.AGENT,
 ];
 
+const SELLS = [UserRole.AGENT, UserRole.GROUP_LEADER];
+const VIEWS = [UserRole.ADMIN, UserRole.MASTER_TRAINER, UserRole.TRAINER];
+
 const FEATURES: Feature[] = [
   {
-    title: 'Redesigned sales report',
-    desc: 'Your target first, prospect aging, links to each section, and a 2-page PDF export.',
+    title: 'Sign in with an emailed code',
+    desc: 'There is no password to remember. Enter your email address, then the code we send you.',
     roles: ALL_ROLES,
   },
   {
-    title: 'FYCt and FYC target sync',
-    desc: 'Dashboard now shows separate progress bars for your FYCt and FYC targets set in Profile.',
-    roles: [UserRole.AGENT, UserRole.GROUP_LEADER],
-  },
-  {
-    title: 'Group sales report overhaul',
-    desc: 'Card layout with agent search, FYCt + FYC bars per agent, and a simplified single-column view.',
-    roles: [UserRole.ADMIN, UserRole.MASTER_TRAINER, UserRole.TRAINER, UserRole.GROUP_LEADER],
-  },
-  {
-    title: 'Leaderboard upgrade',
-    desc: 'Refreshed leaderboard with improved rankings and mobile-friendly layout.',
+    title: 'A new design',
+    desc: 'Clearer pages that are easier to read and use, on your phone as well as your computer.',
     roles: ALL_ROLES,
   },
   {
-    title: 'Mobile and tablet navigation',
-    desc: 'Sidebar now appears only on desktop. Tablet and phone get a cleaner, purpose-built nav.',
-    roles: ALL_ROLES,
+    title: 'A page for every prospect',
+    desc: 'Open a prospect to see what to do next. Book the appointment, record the meeting and close the sale, one step at a time.',
+    roles: SELLS,
+  },
+  {
+    title: 'A page for every prospect',
+    desc: 'Open a prospect to see their appointment, sales meeting and outcome in one place.',
+    roles: VIEWS,
+  },
+  {
+    title: 'Public or private events',
+    desc: 'Choose who can see an event you create. Anyone with the link can open a public one without signing in.',
+    roles: [...VIEWS, UserRole.GROUP_LEADER],
   },
 ];
 
