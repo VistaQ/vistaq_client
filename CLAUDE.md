@@ -71,13 +71,15 @@ Key permission rules applied consistently across the codebase:
 
 | Capability | ADMIN | MASTER_TRAINER | TRAINER | GROUP_LEADER | AGENT |
 |---|:---:|:---:|:---:|:---:|:---:|
-| Prospect add/edit/delete | ❌ (view only) | ❌ | ❌ | ✅ (own group) | ✅ (own) |
+| Prospect add/edit/delete | ❌ (view only) | ❌ | ❌ | ✅ (own) | ✅ (own) |
 | Export Excel | ✅ | ❌ | ❌ | ✅ | ✅ |
-| View prospects | ✅ all | ✅ all | ✅ managed groups | ✅ own group | ✅ own |
+| View prospects | ✅ all | ✅ all | ✅ managed groups | ✅ own | ✅ own |
 | Admin pages (`/users`, `/admin-groups`, `/admin-rewards`, `/import`) | ✅ | ❌ | ❌ | ❌ | ❌ |
 | My Sales / My Points | ❌ | ❌ | ❌ | ✅ | ✅ |
 
 Admins only view prospects (decided 2026-12-29). The backend refuses their edits. It would accept a delete, but the page doesn't offer one.
+
+Group leaders see and change only their own prospects in the app. The backend still sends them their whole group's, so `getProspectsByScope` in `context/DataContext.tsx` filters the list. Keep the backend's list as it is: a leader's view of a member's sales report uses it.
 
 Route guards: `ProtectedRoute` (requires auth) and `AdminRoute` (requires `ADMIN` role) in `components/`.
 
