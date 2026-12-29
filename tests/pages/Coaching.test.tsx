@@ -215,6 +215,18 @@ describe('Coaching: what an agent sees', () => {
     expect(screen.getAllByRole('button', { name: /join session/i })).toHaveLength(2);
   });
 
+  it("doesn't tell group leaders they missed a session they ran without being invited", async () => {
+    const leader = loginAs('mdrt_stars_leader');
+    listReturns(
+      session('ran', 'Peer circle I ran', -5 * HOUR, { created_by: leader.id, attendance_joined: 2, my_attendance: null }),
+      session('missed', 'Clinic I missed', -8 * HOUR, { my_attendance: 'did_not_attend' }),
+    );
+    renderWithProviders(<Coaching />);
+
+    await screen.findByText('Peer circle I ran');
+    expect(screen.getAllByText('Did not attend')).toHaveLength(1);
+  });
+
   it('says so when joining fails, and leaves the Join button', async () => {
     loginAs('mdrt_stars_agent');
     listReturns(session('a', 'Joinable', 0));

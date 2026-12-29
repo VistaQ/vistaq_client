@@ -323,7 +323,8 @@ const SessionRow: React.FC<{ session: CoachingSession; phase: Phase; now: Date; 
       <div className="relative z-10 flex flex-col gap-2 empty:hidden @2xl:items-end">
         {cancelled ? <Badge variant="destructive">Cancelled</Badge> : (
           <>
-            {participant && <ParticipantStatus session={session} now={now} joining={joiningId === session.id} onJoin={() => onJoin(session)} describedBy={titleId} />}
+            {/* A group leader who ran a session without being invited to it didn't miss it. */}
+            {participant && !(manager && phase === 'past' && session.my_attendance === null) && <ParticipantStatus session={session} now={now} joining={joiningId === session.id} onJoin={() => onJoin(session)} describedBy={titleId} />}
             {manager && <ManagerActions session={session} phase={phase} canEdit={canEditSession(user, session)} describedBy={titleId} onAttendance={onAttendance} onEdit={onEdit} onCancel={onCancel} />}
           </>
         )}
