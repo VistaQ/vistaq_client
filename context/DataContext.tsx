@@ -39,6 +39,12 @@ interface DataContextType {
   // Error states
   eventsError: boolean;
   coachingError: boolean;
+  prospectsError: boolean;
+  dashboardStatsError: boolean;
+  groupStatsError: boolean;
+  salesReportsError: boolean;
+  mySalesReportError: boolean;
+  refetchProspects: () => Promise<void>;
 
   // Coaching Methods
   coachingSessions: CoachingSession[];
@@ -75,6 +81,11 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [isLoadingCoaching, setIsLoadingCoaching] = useState(false);
   const [eventsError, setEventsError] = useState(false);
   const [coachingError, setCoachingError] = useState(false);
+  const [prospectsError, setProspectsError] = useState(false);
+  const [dashboardStatsError, setDashboardStatsError] = useState(false);
+  const [groupStatsError, setGroupStatsError] = useState(false);
+  const [salesReportsError, setSalesReportsError] = useState(false);
+  const [mySalesReportError, setMySalesReportError] = useState(false);
   const [dashboardStats, setDashboardStats] = useState<DashboardStats | null>(null);
   const [groupStats, setGroupStats] = useState<GroupStats[]>([]);
   const [isLoadingDashboardStats, setIsLoadingDashboardStats] = useState(false);
@@ -108,6 +119,7 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const isCurrent = () => fetchId === prospectsFetchRef.current;
 
     setIsLoadingProspects(true);
+    setProspectsError(false);
     try {
       // Admins and master trainers get pages, so follow nextToken to the end. Other roles
       // get everything at once, with no nextToken. Keyed by id because a prospect updated
@@ -124,7 +136,10 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         nextToken = res.nextToken;
       } while (nextToken);
       setProspects([...byId.values()]);
-    } catch (e) { console.error('[DataContext] fetchProspects:', e); } finally {
+    } catch (e) {
+      console.error('[DataContext] fetchProspects:', e);
+      if (isCurrent()) setProspectsError(true);
+    } finally {
       if (isCurrent()) setIsLoadingProspects(false);
     }
   };
@@ -184,52 +199,74 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const fetchDashboardStats = async () => {
     if (!localStorage.getItem('authToken')) return;
     setIsLoadingDashboardStats(true);
+    setDashboardStatsError(false);
     try {
       const res = await apiCall('/dashboard/stats');
       if (res?.data) setDashboardStats(res.data);
-    } catch (e) { console.error('[DataContext] fetchDashboardStats:', e); } finally {
+    } catch (e) {
+      console.error('[DataContext] fetchDashboardStats:', e);
+      setDashboardStatsError(true);
+    } finally {
       setIsLoadingDashboardStats(false);
     }
   };
 
   const fetchGroupStats = async () => {
     if (!localStorage.getItem('authToken')) return;
+    setGroupStatsError(false);
     try {
       const res = await apiCall('/groups/stats');
       const raw = Array.isArray(res.data) ? res.data as GroupStats[] : [];
       setGroupStats(raw);
-    } catch (e) { console.error('[DataContext] fetchGroupStats:', e); }
+    } catch (e) {
+      console.error('[DataContext] fetchGroupStats:', e);
+      setGroupStatsError(true);
+    }
   };
+
+  // Identify the newest request, so a slower answer for a year picked earlier is dropped.
+  const salesReportsFetchRef = useRef(0);
+  const mySalesReportFetchRef = useRef(0);
 
   const fetchSalesReports = async (year = new Date().getFullYear()) => {
     if (!localStorage.getItem('authToken')) { setSalesReports([]); return; }
+    const fetchId = ++salesReportsFetchRef.current;
+    const isCurrent = () => fetchId === salesReportsFetchRef.current;
     setIsLoadingSalesReports(true);
+    setSalesReportsError(false);
     try {
       const res = await apiCall(`/sales-reports?year=${year}`);
-      setSalesReports(Array.isArray(res.data) ? res.data as SalesReport[] : []);
+      if (isCurrent()) setSalesReports(Array.isArray(res.data) ? res.data as SalesReport[] : []);
     } catch (e) {
       console.error('[DataContext] fetchSalesReports:', e);
+      if (!isCurrent()) return;
+      setSalesReportsError(true);
       setSalesReports([]);
     } finally {
-      setIsLoadingSalesReports(false);
+      if (isCurrent()) setIsLoadingSalesReports(false);
     }
   };
 
   const fetchMySalesReport = async (year = new Date().getFullYear()) => {
     if (!localStorage.getItem('authToken')) { setMySalesReport(null); return; }
+    const fetchId = ++mySalesReportFetchRef.current;
+    const isCurrent = () => fetchId === mySalesReportFetchRef.current;
     setIsLoadingMySalesReport(true);
+    setMySalesReportError(false);
     try {
       const res = await apiCall(`/sales-reports/me?year=${year}`);
-      setMySalesReport((res.data as SalesReport) ?? null);
+      if (isCurrent()) setMySalesReport((res.data as SalesReport) ?? null);
     } catch (e: any) {
+      if (!isCurrent()) return;
       // 404 = "No sales report for this year" → render as empty, not an error
       if (e?.status === 404) setMySalesReport(null);
       else {
         console.error('[DataContext] fetchMySalesReport:', e);
+        setMySalesReportError(true);
         setMySalesReport(null);
       }
     } finally {
-      setIsLoadingMySalesReport(false);
+      if (isCurrent()) setIsLoadingMySalesReport(false);
     }
   };
 
@@ -505,7 +542,8 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     <DataContext.Provider value={{
       prospects, users, badgeTiers, events,
       isLoadingProspects, isLoadingEvents, isLoadingCoaching,
-      eventsError, coachingError,
+      eventsError, coachingError, prospectsError, dashboardStatsError, groupStatsError, salesReportsError, mySalesReportError,
+      refetchProspects: fetchProspects,
       addProspect, updateProspect, importProspects, deleteProspect,
       getProspectsByScope, getGroupProspects, updateBadgeTiers,
       addEvent, updateEvent, deleteEvent, getEventsForUser, refetchEvents: fetchEvents,

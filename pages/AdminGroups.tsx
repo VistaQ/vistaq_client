@@ -1,390 +1,335 @@
-
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Layers, Plus } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { UserRole, Group, User } from '../types';
 import { apiCall } from '../services/apiClient';
-import {
-  Search,
-  Plus,
-  Edit2,
-  Trash2,
-  X,
-  Crown,
-  GraduationCap,
-  Briefcase,
-  Check
-} from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Dialog, DialogBody, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { PageHeader } from '@/components/app/PageHeader';
+import { SearchInput } from '@/components/app/SearchInput';
+import { EmptyState, LoadError } from '@/components/app/states';
 
-const AdminGroups: React.FC = () => {
-  const { currentUser, addGroup, updateGroup, deleteGroup } = useAuth();
-  if (!currentUser || currentUser.role !== UserRole.ADMIN) return null;
+const isAgentOrLeader = (u: User) => u.role === UserRole.AGENT || u.role === UserRole.GROUP_LEADER;
+const matches = (u: User, search: string) =>
+  u.name.toLowerCase().includes(search.toLowerCase()) || u.email.toLowerCase().includes(search.toLowerCase());
+const toggle = (ids: string[], id: string) => (ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]);
 
+const membersOf = (users: User[], groupId: string) => users.filter(u => u.group_id === groupId && isAgentOrLeader(u));
+const trainersOf = (users: User[], groupId: string) => users.filter(u => u.role === UserRole.TRAINER && u.managedGroupIds?.includes(groupId));
+
+interface PeoplePickerProps {
+  legend: string;
+  hint?: React.ReactNode;
+  people: User[];
+  selectedIds: string[];
+  onToggle: (id: string) => void;
+  search: { label: string; placeholder: string };
+  /** An extra line under a person, for example the group they are in now. */
+  note?: (person: User, selected: boolean) => string | null;
+  empty: string;
+}
+
+/** Tick people from a searchable list. Whoever was picked when the form opened comes first, and rows don't move after that. */
+const PeoplePicker: React.FC<PeoplePickerProps> = ({ legend, hint, people, selectedIds, onToggle, search, note, empty }) => {
+  const [term, setTerm] = useState('');
+  const [pickedAtStart] = useState(() => new Set(selectedIds));
+  const shown = people
+    .filter(p => matches(p, term))
+    .sort((a, b) => Number(pickedAtStart.has(b.id)) - Number(pickedAtStart.has(a.id)));
+  const count = people.filter(p => selectedIds.includes(p.id)).length;
+
+  return (
+    <FieldSet className="min-w-0 gap-2">
+      <FieldLegend variant="label" className="mb-2">
+        {legend} <span className="font-normal text-muted-foreground tabular-nums">({count} selected)</span>
+      </FieldLegend>
+      {hint}
+      <SearchInput
+        label={search.label}
+        placeholder={search.placeholder}
+        value={term}
+        onChange={e => setTerm(e.target.value)}
+        // Enter here would save the whole group while the person is still searching.
+        onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }}
+      />
+      {shown.length === 0 ? <p className="py-4 text-sm text-muted-foreground">{empty}</p> : (
+        <ul className="-mx-2">
+          {shown.map(p => {
+            const selected = selectedIds.includes(p.id);
+            const extra = note?.(p, selected);
+            return (
+              <li key={p.id}>
+                <label className="flex cursor-pointer items-start gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-muted">
+                  <Checkbox checked={selected} onCheckedChange={() => onToggle(p.id)} className="mt-0.5" />
+                  <span className="min-w-0">
+                    <span className="block font-medium wrap-anywhere">{p.name}</span>
+                    <span className="block wrap-anywhere text-muted-foreground">{p.email}</span>
+                    {extra && <span className={`block text-xs ${selected ? 'font-medium text-warning' : 'text-muted-foreground'}`}>{extra}</span>}
+                  </span>
+                </label>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </FieldSet>
+  );
+};
+
+interface GroupFormProps {
+  /** Null when creating a group. */
+  group: Group | null;
+  groups: Group[];
+  users: User[];
+  onSaved: () => void;
+}
+
+/** Mounted each time the dialog opens, so it always starts from the group it was given. */
+const GroupForm: React.FC<GroupFormProps> = ({ group, groups, users, onSaved }) => {
+  const { addGroup, updateGroup } = useAuth();
+  const trainersBefore = group ? trainersOf(users, group.id) : [];
+
+  const [name, setName] = useState(group?.name ?? '');
+  const [leaderId, setLeaderId] = useState(group?.leader_id ?? '');
+  const [trainerIds, setTrainerIds] = useState<string[]>(trainersBefore.map(t => t.id));
+  const [memberIds, setMemberIds] = useState<string[]>(() => {
+    if (!group) return [];
+    return group.memberIds && group.memberIds.length > 0 ? group.memberIds : membersOf(users, group.id).map(m => m.id);
+  });
+  const [errors, setErrors] = useState<{ name?: string; leader?: string; form?: string }>({});
+  const [saving, setSaving] = useState(false);
+
+  /** The other group this person is in. Choosing them here takes them out of it. */
+  const otherGroup = (person?: User) =>
+    person?.group_id && person.group_id !== group?.id ? groups.find(g => g.id === person.group_id)?.name ?? 'another group' : null;
+
+  const people = users.filter(isAgentOrLeader);
+  const leaderMovesFrom = otherGroup(people.find(p => p.id === leaderId));
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name) {
+      setErrors({ name: 'Enter a group name.' });
+      document.getElementById('group-name')?.focus();
+      return;
+    }
+    if (group?.leader_id && !leaderId) {
+      setErrors({ leader: "A group can't go back to having no leader. Choose another leader." });
+      document.getElementById('group-leader')?.focus();
+      return;
+    }
+    setErrors({});
+
+    const finalMemberIds = leaderId && !memberIds.includes(leaderId) ? [...memberIds, leaderId] : memberIds;
+    setSaving(true);
+    try {
+      if (group?.id) await updateGroup(group.id, name, leaderId, trainerIds, finalMemberIds);
+      else await addGroup(name, leaderId, trainerIds, finalMemberIds);
+    } catch (err: any) {
+      setErrors({ form: err?.message || 'Failed to save the group. Please try again.' });
+      setSaving(false);
+      return;
+    }
+    onSaved();
+  };
+
+  return (
+    <form noValidate onSubmit={handleSave} className="flex min-h-0 flex-col">
+      <DialogHeader>
+        <DialogTitle>{group ? 'Edit group' : 'Create group'}</DialogTitle>
+        <DialogDescription>Choose who leads the group, who trains it and who is in it.</DialogDescription>
+      </DialogHeader>
+      <DialogBody>
+        <div className="grid items-start gap-x-8 gap-y-6 md:grid-cols-2">
+          <div className="flex min-w-0 flex-col gap-6">
+            <Field data-invalid={Boolean(errors.name)}>
+              <FieldLabel htmlFor="group-name">Group name</FieldLabel>
+              <Input id="group-name" value={name} onChange={e => setName(e.target.value)} placeholder="e.g. The Avengers" required autoComplete="off" aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? 'group-name-error' : undefined} />
+              <FieldError id="group-name-error">{errors.name}</FieldError>
+            </Field>
+
+            <Field data-invalid={Boolean(errors.leader)}>
+              <FieldLabel htmlFor="group-leader">Group leader</FieldLabel>
+              <NativeSelect id="group-leader" value={leaderId} onChange={e => setLeaderId(e.target.value)} aria-invalid={Boolean(errors.leader)} aria-describedby={errors.leader ? 'group-leader-error' : leaderMovesFrom ? 'group-leader-hint' : undefined}>
+                <NativeSelectOption value="">No leader</NativeSelectOption>
+                {people.map(p => {
+                  const other = otherGroup(p);
+                  return <NativeSelectOption key={p.id} value={p.id}>{p.name}{other ? ` (in ${other})` : ''}</NativeSelectOption>;
+                })}
+              </NativeSelect>
+              {leaderMovesFrom && <FieldDescription id="group-leader-hint">Currently in: {leaderMovesFrom}. Saving moves them to this group.</FieldDescription>}
+              <FieldError id="group-leader-error">{errors.leader}</FieldError>
+            </Field>
+
+            <PeoplePicker
+              legend="Trainers"
+              people={users.filter(u => u.role === UserRole.TRAINER)}
+              selectedIds={trainerIds}
+              onToggle={id => setTrainerIds(prev => toggle(prev, id))}
+              search={{ label: 'Search trainers by name or email', placeholder: 'Search trainers...' }}
+              empty="No trainers found."
+              hint={trainersBefore.length > 0 && trainerIds.length === 0 && (
+                // The API can swap a group's trainers but not remove the last one, so say so before they save.
+                <p role="status" className="text-sm text-warning">
+                  A group can't go back to having no trainers. Saving now keeps {trainersBefore.map(t => t.name).join(', ')}.
+                </p>
+              )}
+            />
+          </div>
+
+          <PeoplePicker
+            legend="Agents"
+            people={people.filter(p => p.id !== leaderId)}
+            selectedIds={memberIds}
+            onToggle={id => setMemberIds(prev => toggle(prev, id))}
+            search={{ label: 'Search agents by name or email', placeholder: 'Search agents...' }}
+            empty="No agents found."
+            hint={leaderId && <p className="text-sm text-muted-foreground">The leader is included automatically.</p>}
+            note={(person, selected) => {
+              const other = otherGroup(person);
+              if (!other) return null;
+              return selected ? `Currently in: ${other}. Will move to this group.` : `Currently in: ${other}`;
+            }}
+          />
+        </div>
+      </DialogBody>
+      {errors.form && <FieldError className="border-t px-5 pt-4">{errors.form}</FieldError>}
+      <DialogFooter className={errors.form ? 'border-t-0' : undefined}>
+        <DialogClose asChild><Button type="button" variant="outline">Cancel</Button></DialogClose>
+        <Button type="submit" disabled={saving}>{saving ? 'Saving…' : group ? 'Save group' : 'Create group'}</Button>
+      </DialogFooter>
+    </form>
+  );
+};
+
+const GroupManagement: React.FC = () => {
   const [groups, setGroups] = useState<Group[]>([]);
   const [users, setUsers] = useState<User[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
 
-  // Modal State
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [editingGroup, setEditingGroup] = useState<Partial<Group> | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [formGroup, setFormGroup] = useState<Group | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
 
-  // Form State for Modal
-  const [formName, setFormName] = useState('');
-  const [formLeaderId, setFormLeaderId] = useState('');
-  const [formTrainerIds, setFormTrainerIds] = useState<string[]>([]);
-  const [formMemberIds, setFormMemberIds] = useState<string[]>([]);
-
-  // Search states within Modal
-  const [trainerSearch, setTrainerSearch] = useState('');
-  const [memberSearch, setMemberSearch] = useState('');
-
+  // Groups and people come from two requests. With either one missing, the form would open without
+  // the group's real trainers and members, and saving it could change them. So both must load.
   const fetchData = async () => {
-    const [groupsRes, usersRes] = await Promise.all([
-      apiCall('/groups').catch(() => ({ data: [] })),
-      apiCall('/users').catch(() => ({ data: [] })),
-    ]);
-    setGroups(Array.isArray(groupsRes.data) ? groupsRes.data : []);
-    const rawUsers = Array.isArray(usersRes.data) ? usersRes.data : [];
-    setUsers(rawUsers.map((u: any) => ({ ...u, managedGroupIds: u.managed_group_ids ?? [] })));
+    try {
+      const [groupsRes, usersRes] = await Promise.all([apiCall('/groups'), apiCall('/users')]);
+      setGroups(Array.isArray(groupsRes?.data) ? groupsRes.data : []);
+      const rawUsers = Array.isArray(usersRes?.data) ? usersRes.data : [];
+      setUsers(rawUsers.map((u: any) => ({ ...u, managedGroupIds: u.managed_group_ids ?? [] })));
+      setFailed(false);
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => { fetchData(); }, []);
 
   const filteredGroups = groups.filter(g => g.name.toLowerCase().includes(searchTerm.toLowerCase()));
-
-  // Available Users for Selection
-  const availableTrainers = users.filter(u => u.role === UserRole.TRAINER);
-  const potentialLeaders = users.filter(u => u.role === UserRole.GROUP_LEADER || u.role === UserRole.AGENT);
-  const potentialAgents = users.filter(u => u.role === UserRole.AGENT || u.role === UserRole.GROUP_LEADER);
-
-  const getGroupMembers = (groupId: string) =>
-    users.filter(u => u.group_id === groupId && (u.role === UserRole.AGENT || u.role === UserRole.GROUP_LEADER));
-
-  const handleOpenModal = (group?: Group) => {
-    if (group) {
-      setEditingGroup(group);
-      setFormName(group.name);
-      setFormLeaderId(group.leader_id);
-
-      const assignedTrainers = users.filter(u => u.role === UserRole.TRAINER && u.managedGroupIds?.includes(group.id)).map(u => u.id);
-      setFormTrainerIds(assignedTrainers);
-
-      const existingMemberIds = group.memberIds && group.memberIds.length > 0
-          ? group.memberIds
-          : getGroupMembers(group.id).map(m => m.id);
-      setFormMemberIds(existingMemberIds);
-    } else {
-      setEditingGroup(null);
-      setFormName('');
-      setFormLeaderId('');
-      setFormTrainerIds([]);
-      setFormMemberIds([]);
-    }
-    setTrainerSearch('');
-    setMemberSearch('');
-    setIsModalOpen(true);
-  };
-
-  const handleSave = async () => {
-    if (!formName) {
-        alert("Group Name is required.");
-        return;
-    }
-    if (editingGroup?.leader_id && !formLeaderId) {
-        alert("A group can't go back to having no leader. Choose another leader.");
-        return;
-    }
-
-    const finalMemberIds = formLeaderId && !formMemberIds.includes(formLeaderId)
-        ? [...formMemberIds, formLeaderId]
-        : formMemberIds;
-
-    try {
-        if (editingGroup && editingGroup.id) {
-            await updateGroup(editingGroup.id, formName, formLeaderId, formTrainerIds, finalMemberIds);
-        } else {
-            await addGroup(formName, formLeaderId, formTrainerIds, finalMemberIds);
-        }
-    } catch (err: any) {
-        alert(err?.message || 'Failed to save the group. Please try again.');
-        return;
-    }
-    setIsModalOpen(false);
-    fetchData();
-  };
-
-  const handleDelete = async (id: string) => {
-      if (window.confirm("Are you sure? This will disband the group and unassign all members.")) {
-          await deleteGroup(id);
-          fetchData();
-      }
-  };
-
-  const toggleMemberSelection = (memberId: string) => {
-      if (memberId === formLeaderId) return;
-      if (formMemberIds.includes(memberId)) {
-          setFormMemberIds(prev => prev.filter(id => id !== memberId));
-      } else {
-          setFormMemberIds(prev => [...prev, memberId]);
-      }
-  };
-
-  const toggleTrainerSelection = (trainerId: string) => {
-      if (formTrainerIds.includes(trainerId)) {
-          setFormTrainerIds(prev => prev.filter(id => id !== trainerId));
-      } else {
-          setFormTrainerIds(prev => [...prev, trainerId]);
-      }
-  };
-
-  const filteredTrainersList = availableTrainers.filter(t =>
-      t.name.toLowerCase().includes(trainerSearch.toLowerCase()) ||
-      t.email.toLowerCase().includes(trainerSearch.toLowerCase())
-  );
-
-  const filteredAgentsList = potentialAgents.filter(a =>
-      a.id !== formLeaderId &&
-      (a.name.toLowerCase().includes(memberSearch.toLowerCase()) ||
-       a.email.toLowerCase().includes(memberSearch.toLowerCase()))
-  );
+  const openForm = (group: Group | null) => { setFormGroup(group); setFormOpen(true); };
 
   return (
-    <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <div>
-           <h1 className="text-2xl font-bold text-gray-900">Group Management</h1>
-           <p className="text-sm text-gray-500">Centralized control for assignments, trainers, leaders, and agents.</p>
-        </div>
-        <button
-          onClick={() => handleOpenModal()}
-          className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 flex items-center shadow-sm"
-        >
-          <Plus className="w-4 h-4 mr-2" />
-          Create Group
-        </button>
-      </div>
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title="Group Management"
+        description="Set each group's leader, trainers and agents."
+        actions={<Button onClick={() => openForm(null)} disabled={loading || failed}><Plus aria-hidden />Create group</Button>}
+      />
 
-      {/* Filter */}
-      <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 max-w-md">
-         <div className="relative">
-            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4" />
-            <input
-              type="text"
-              placeholder="Search groups..."
-              className="w-full pl-10 pr-4 py-2 bg-gray-50 border border-gray-300 text-gray-900 rounded-lg focus-visible:ring-2 focus-visible:ring-blue-500 focus:outline-none"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-            />
-         </div>
-      </div>
-
-      {/* Groups Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
-         {filteredGroups.map(group => {
-             const members = getGroupMembers(group.id);
-             const leader = users.find(u => u.id === group.leader_id);
-             const trainers = users.filter(u => u.role === UserRole.TRAINER && u.managedGroupIds?.includes(group.id));
-
-             return (
-                 <div key={group.id} className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden flex flex-col">
-                    <div className="p-6 flex-1">
-                        <div className="flex justify-between items-start mb-4">
-                            <h3 className="text-xl font-bold text-gray-900">{group.name}</h3>
-                            <div className="flex space-x-1">
-                                <button onClick={() => handleOpenModal(group)} className="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors">
-                                    <Edit2 className="w-4 h-4" />
-                                </button>
-                                <button onClick={() => handleDelete(group.id)} className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors">
-                                    <Trash2 className="w-4 h-4" />
-                                </button>
-                            </div>
-                        </div>
-
-                        <div className="space-y-4">
-                            <div className="flex items-center p-3 bg-yellow-50 rounded-lg border border-yellow-100">
-                                <Crown className="w-5 h-5 text-yellow-600 mr-3" />
-                                <div>
-                                    <p className="text-xs font-bold text-yellow-700 uppercase">Group Leader</p>
-                                    <p className="text-sm font-medium text-gray-900">{leader?.name || 'Unassigned'}</p>
-                                </div>
-                            </div>
-
-                            <div className="flex items-center p-3 bg-purple-50 rounded-lg border border-purple-100">
-                                <GraduationCap className="w-5 h-5 text-purple-600 mr-3" />
-                                <div>
-                                    <p className="text-xs font-bold text-purple-700 uppercase">Assigned Trainers</p>
-                                    <p className="text-sm font-medium text-gray-900">
-                                        {trainers.length > 0 ? trainers.map(t => t.name).join(', ') : 'No Trainer Assigned'}
-                                    </p>
-                                </div>
-                            </div>
-
-                            <div className="flex items-center p-3 bg-blue-50 rounded-lg border border-blue-100">
-                                <Briefcase className="w-5 h-5 text-blue-600 mr-3" />
-                                <div>
-                                    <p className="text-xs font-bold text-blue-700 uppercase">Agents</p>
-                                    <p className="text-sm font-medium text-gray-900">{members.length} Members</p>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                 </div>
-             );
-         })}
-      </div>
-
-      {/* Create/Edit Modal */}
-      {isModalOpen && (
-          <div className="fixed inset-0 !mt-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-label={editingGroup ? 'Edit Group Assignment' : 'Create New Group'}>
-              <div className="bg-white rounded-xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col animate-in fade-in zoom-in duration-200">
-                  <div className="px-6 py-4 bg-blue-600 flex justify-between items-center">
-                      <h3 className="font-semibold text-white text-lg">{editingGroup ? 'Edit Group Assignment' : 'Create New Group'}</h3>
-                      <button onClick={() => setIsModalOpen(false)} aria-label="Close" className="text-white/70 hover:text-white p-1 rounded-full hover:bg-white/20 transition-colors"><X className="w-5 h-5" /></button>
-                  </div>
-
-                  <div className="flex-1 overflow-y-auto p-6 space-y-6">
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                          {/* Name */}
-                          <div>
-                              <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Group Name</label>
-                              <input
-                                  type="text"
-                                  className="w-full bg-gray-50 border border-gray-300 text-gray-900 p-2.5 rounded-lg focus-visible:ring-2 focus-visible:ring-blue-500"
-                                  value={formName}
-                                  onChange={e => setFormName(e.target.value)}
-                                  placeholder="e.g. The Avengers"
-                              />
-                          </div>
-
-                          {/* Leader Assignment */}
-                          <div>
-                              <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Assign Group Leader</label>
-                              <div className="relative">
-                                  <Crown className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-4 h-4" />
-                                  <select
-                                      className="w-full pl-10 bg-gray-50 border border-gray-300 text-gray-900 p-2.5 rounded-lg appearance-none"
-                                      value={formLeaderId}
-                                      onChange={e => {
-                                          const newLeaderId = e.target.value;
-                                          setFormLeaderId(newLeaderId);
-                                          if (newLeaderId && !formMemberIds.includes(newLeaderId)) {
-                                              setFormMemberIds(prev => [...prev, newLeaderId]);
-                                          }
-                                      }}
-                                  >
-                                      <option value="">Select Leader (Optional)...</option>
-                                      {potentialLeaders.map(l => (
-                                          <option key={l.id} value={l.id}>
-                                              {l.name} {l.group_id && l.group_id !== editingGroup?.id ? `(In ${groups.find(g=>g.id===l.group_id)?.name})` : ''}
-                                          </option>
-                                      ))}
-                                  </select>
-                              </div>
-                          </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 h-96">
-                          {/* Trainer Assignment Column */}
-                          <div className="flex flex-col border border-gray-200 rounded-xl overflow-hidden">
-                              <div className="bg-purple-50 px-4 py-3 border-b border-purple-100">
-                                  <label className="text-xs font-bold text-purple-800 uppercase flex items-center">
-                                      <GraduationCap className="w-4 h-4 mr-2" /> Assign Trainers
-                                  </label>
-                              </div>
-                              <div className="p-2 border-b border-gray-100">
-                                  <input
-                                      type="text"
-                                      placeholder="Search trainers..."
-                                      className="w-full text-sm bg-gray-50 border border-gray-200 rounded-md px-3 py-2"
-                                      value={trainerSearch}
-                                      onChange={e => setTrainerSearch(e.target.value)}
-                                  />
-                              </div>
-                              <div className="flex-1 overflow-y-auto p-2 bg-gray-50/50 space-y-1">
-                                  {filteredTrainersList.map(t => (
-                                      <div
-                                        key={t.id}
-                                        onClick={() => toggleTrainerSelection(t.id)}
-                                        className={`flex items-center p-2 rounded-lg cursor-pointer transition-colors ${formTrainerIds.includes(t.id) ? 'bg-purple-100 border border-purple-200' : 'hover:bg-gray-100 border border-transparent'}`}
-                                      >
-                                          <div className={`w-4 h-4 rounded border flex items-center justify-center mr-3 ${formTrainerIds.includes(t.id) ? 'bg-purple-600 border-purple-600' : 'bg-white border-gray-300'}`}>
-                                              {formTrainerIds.includes(t.id) && <Check className="w-3 h-3 text-white" />}
-                                          </div>
-                                          <div className="flex-1 overflow-hidden">
-                                              <p className={`text-sm font-medium ${formTrainerIds.includes(t.id) ? 'text-purple-900' : 'text-gray-700'}`}>{t.name}</p>
-                                              <p className="text-xs text-gray-500">{t.email}</p>
-                                          </div>
-                                      </div>
-                                  ))}
-                                  {filteredTrainersList.length === 0 && <p className="text-xs text-gray-400 text-center py-4">No trainers found.</p>}
-                              </div>
-                          </div>
-
-                          {/* Agent Assignment Column */}
-                          <div className="flex flex-col border border-gray-200 rounded-xl overflow-hidden">
-                              <div className="bg-blue-50 px-4 py-3 border-b border-blue-100">
-                                  <label className="text-xs font-bold text-blue-800 uppercase flex items-center">
-                                      <Briefcase className="w-4 h-4 mr-2" /> Assign Agents
-                                  </label>
-                              </div>
-                              <div className="p-2 border-b border-gray-100">
-                                  <input
-                                      type="text"
-                                      placeholder="Search agents..."
-                                      className="w-full text-sm bg-gray-50 border border-gray-200 rounded-md px-3 py-2"
-                                      value={memberSearch}
-                                      onChange={e => setMemberSearch(e.target.value)}
-                                  />
-                              </div>
-                              <div className="flex-1 overflow-y-auto p-2 bg-gray-50/50 space-y-1">
-                                  {filteredAgentsList.map(agent => {
-                                      const isSelected = formMemberIds.includes(agent.id);
-                                      const isAssignedElsewhere = agent.group_id && agent.group_id !== editingGroup?.id;
-
-                                      return (
-                                          <div
-                                            key={agent.id}
-                                            onClick={() => toggleMemberSelection(agent.id)}
-                                            className={`flex items-center p-2 rounded-lg cursor-pointer transition-colors ${isSelected ? 'bg-blue-100 border border-blue-200' : 'hover:bg-gray-100 border border-transparent'}`}
-                                          >
-                                              <div className={`w-4 h-4 rounded border flex items-center justify-center mr-3 ${isSelected ? 'bg-blue-600 border-blue-600' : 'bg-white border-gray-300'}`}>
-                                                  {isSelected && <Check className="w-3 h-3 text-white" />}
-                                              </div>
-                                              <div className="flex-1 overflow-hidden">
-                                                  <p className={`text-sm font-medium ${isSelected ? 'text-blue-900' : 'text-gray-700'}`}>{agent.name}</p>
-                                                  <p className="text-xs text-gray-500 truncate">{agent.email}</p>
-                                                  {isAssignedElsewhere && !isSelected && (
-                                                      <p className="text-[10px] text-orange-600">
-                                                          Currently in: {groups.find(g => g.id === agent.group_id)?.name}
-                                                      </p>
-                                                  )}
-                                                  {isAssignedElsewhere && isSelected && (
-                                                      <p className="text-[10px] text-blue-600 font-bold">
-                                                          Will move to this group
-                                                      </p>
-                                                  )}
-                                              </div>
-                                          </div>
-                                      );
-                                  })}
-                                  {filteredAgentsList.length === 0 && <p className="text-xs text-gray-400 text-center py-4">No agents found.</p>}
-                              </div>
-                          </div>
-                      </div>
-                  </div>
-
-                  <div className="p-4 border-t bg-white flex justify-end">
-                      <button
-                          onClick={handleSave}
-                          className="bg-blue-600 text-white px-8 py-3 rounded-lg font-bold hover:bg-blue-700 shadow-lg transition-transform active:scale-95"
-                      >
-                          {editingGroup ? 'Save Group Configuration' : 'Create Group'}
-                      </button>
-                  </div>
-              </div>
-          </div>
+      {loading ? (
+        <Card className="gap-4 px-4" aria-busy="true" aria-label="Loading groups">
+          {[0, 1, 2, 3].map(i => <Skeleton key={i} className="h-10 w-full" />)}
+        </Card>
+      ) : failed ? (
+        <LoadError title="Groups didn't load" onRetry={() => { setLoading(true); fetchData(); }} />
+      ) : (
+        <>
+          <SearchInput label="Search groups by name" placeholder="Search groups..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)} className="w-full sm:w-72" />
+          {filteredGroups.length === 0 ? (
+            <Card>
+              {groups.length === 0
+                ? <EmptyState icon={Layers} title="No groups yet">Create a group, then choose its leader, trainers and agents.</EmptyState>
+                : <EmptyState icon={Layers} title="No groups match your search" action={<Button variant="outline" onClick={() => setSearchTerm('')}>Clear search</Button>} />}
+            </Card>
+          ) : (
+            <Card className="py-0">
+              {/* Below md the other columns fold into the first cell, so each row reads as a list item. */}
+              <Table>
+                <TableHeader className="max-md:sr-only">
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead className="pl-4">Group</TableHead>
+                    <TableHead className="max-md:hidden">Leader</TableHead>
+                    <TableHead className="max-md:hidden">Trainers</TableHead>
+                    <TableHead className="text-right max-md:hidden">Members</TableHead>
+                    <TableHead className="w-px"><span className="sr-only">Edit</span></TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filteredGroups.map(group => {
+                    const members = membersOf(users, group.id).length;
+                    const leader = users.find(u => u.id === group.leader_id)?.name;
+                    const trainers = trainersOf(users, group.id).map(t => t.name).join(', ');
+                    return (
+                      <TableRow key={group.id}>
+                        <TableCell className="py-3 pl-4 align-top whitespace-normal md:align-middle">
+                          <p className="font-medium wrap-anywhere">{group.name}</p>
+                          <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-muted-foreground md:hidden">
+                            <dt>Leader</dt><dd className="wrap-anywhere text-foreground">{leader ?? 'Unassigned'}</dd>
+                            <dt>Trainers</dt><dd className="wrap-anywhere text-foreground">{trainers || 'None'}</dd>
+                            <dt>Members</dt><dd className="text-foreground tabular-nums">{members}</dd>
+                          </dl>
+                        </TableCell>
+                        <TableCell className="whitespace-normal max-md:hidden">{leader ?? <span className="text-muted-foreground">Unassigned</span>}</TableCell>
+                        <TableCell className="whitespace-normal max-md:hidden">{trainers || <span className="text-muted-foreground">None</span>}</TableCell>
+                        <TableCell className="text-right tabular-nums max-md:hidden">{members}</TableCell>
+                        <TableCell className="pr-3 pl-6 text-right align-top md:align-middle">
+                          <Button variant="outline" size="sm" aria-label={`Edit ${group.name}`} onClick={() => openForm(group)}>Edit</Button>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </Card>
+          )}
+        </>
       )}
+
+      <Dialog open={formOpen} onOpenChange={setFormOpen}>
+        {/* Only its own buttons close the form, so a stray click or key can't throw away the choices made. */}
+        <DialogContent
+          className="sm:max-w-3xl"
+          onInteractOutside={e => e.preventDefault()}
+          onEscapeKeyDown={e => e.preventDefault()}
+          // Radix gives focus back to a DialogTrigger only, and this dialog opens without one.
+          onOpenAutoFocus={() => { opener.current = document.activeElement as HTMLElement | null; }}
+          onCloseAutoFocus={e => { e.preventDefault(); opener.current?.focus(); }}
+        >
+          <GroupForm group={formGroup} groups={groups} users={users} onSaved={() => { setFormOpen(false); fetchData(); }} />
+        </DialogContent>
+      </Dialog>
     </div>
   );
+};
+
+// Returning null here, before any hooks, is safe because GroupManagement owns all of them.
+const AdminGroups: React.FC = () => {
+  const { currentUser } = useAuth();
+  if (!currentUser || currentUser.role !== UserRole.ADMIN) return null;
+  return <GroupManagement />;
 };
 
 export default AdminGroups;

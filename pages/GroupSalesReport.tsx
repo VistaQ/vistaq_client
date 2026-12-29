@@ -1,23 +1,28 @@
-
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
 import { UserRole, SalesReport as SalesReportType, Group, MONTH_LABELS } from '../types';
 import { apiCall } from '../services/apiClient';
-import {
-  LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
-  ResponsiveContainer, Legend,
-} from 'recharts';
-import {
-  Download, TrendingUp, Award, Target, Users,
-  ChevronDown, AlertCircle, Loader2, ArrowLeft, ArrowRight, Search, X,
-} from 'lucide-react';
+import { formatNumber, formatRM } from '../utils/format';
+import { BarChart2, ChevronDown, ChevronRight, Download, Lock, SearchX } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import { cn } from '@/lib/utils';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
+import { Progress } from '@/components/ui/progress';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { PageHeader } from '@/components/app/PageHeader';
+import { SearchInput } from '@/components/app/SearchInput';
+import { Series, TrendChart, TrendPoint } from '@/components/app/TrendChart';
+import { StatStrip } from '@/components/app/StatStrip';
+import { EmptyState, LoadError } from '@/components/app/states';
 
 // ─── helpers ────────────────────────────────────────────────────────────────
-
-const rm = (v: number) => 'RM ' + Math.round(v).toLocaleString('en-MY');
 
 const DEFAULT_TARGET = 400_000;
 
@@ -26,53 +31,70 @@ const DEFAULT_TARGET = 400_000;
 const fyctTargetOf = (r: SalesReportType) => r.fyct_target ?? DEFAULT_TARGET;
 const fycTargetOf  = (r: SalesReportType) => r.fyc_target  ?? DEFAULT_TARGET;
 
-// ─── Trend line config ───────────────────────────────────────────────────────
+const agentCount = (count: number) => `${count} agent${count !== 1 ? 's' : ''}`;
 
-const TREND_LINES = [
-  { key: 'FYCt', color: '#3b82f6', yAxis: 'left'  as const },
-  { key: 'FYC',  color: '#22c55e', yAxis: 'left'  as const },
-  { key: 'ACE',  color: '#10b981', yAxis: 'left'  as const },
-  { key: 'NOC',  color: '#a855f7', yAxis: 'right' as const },
+// ─── Progress against a target ───────────────────────────────────────────────
+
+/** What was achieved, its share of the target, and what is left. `large` is for the totals at the top. */
+const TargetProgress: React.FC<{ label: string; name?: string; hideLabel?: boolean; large?: boolean; value: number; target: number }> = ({ label, name, hideLabel, large, value, target }) => {
+  const share = target > 0 ? (value / target) * 100 : 0;
+  const left = Math.max(target - value, 0);
+  const bar = <Progress value={Math.min(Math.max(share, 0), 100)} aria-label={`${name ? `${name}, ` : ''}${label}: ${share.toFixed(1)}% of target`} className={cn('bg-secondary', large ? 'mt-2 h-2' : 'mt-1.5 h-1.5')} />;
+  const toGo = left > 0 ? `${formatRM(left)} to go` : 'Target reached';
+
+  if (large) {
+    return (
+      <div className="tabular-nums">
+        <div className="flex items-baseline justify-between gap-4">
+          <h3 className="text-sm font-medium">{label}</h3>
+          <span className="text-2xl font-semibold tracking-tight">{share.toFixed(1)}%</span>
+        </div>
+        {bar}
+        <div className="mt-2 flex flex-wrap justify-between gap-x-4 text-sm">
+          <span className="text-muted-foreground">{formatRM(value)} of {formatRM(target)}</span>
+          <span className={cn('font-medium', left === 0 && 'text-success')}>{toGo}</span>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="min-w-0 tabular-nums">
+      {!hideLabel && <p className="text-xs text-muted-foreground">{label}</p>}
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-sm whitespace-nowrap">
+        <span>{formatRM(value)}</span>
+        <span className="font-semibold">{share.toFixed(1)}%</span>
+      </div>
+      {bar}
+      <div className="mt-1.5 flex flex-wrap justify-between gap-x-3 text-xs text-muted-foreground">
+        <span>of {formatRM(target)}</span>
+        <span className={cn(left === 0 && 'font-medium text-success')}>{toGo}</span>
+      </div>
+    </div>
+  );
+};
+
+/** Against the full year's FYC target, whatever the month. */
+const statusOf = (fycPct: number): { variant: 'success' | 'secondary' | 'warning'; label: string } =>
+  fycPct >= 100 ? { variant: 'success', label: 'Target met' }
+    : fycPct >= 75 ? { variant: 'secondary', label: 'On track' }
+    : fycPct >= 25 ? { variant: 'secondary', label: 'Progressing' }
+    : { variant: 'warning', label: 'Needs attention' };
+
+// ─── Trends ──────────────────────────────────────────────────────────────────
+
+const SALES_SERIES: Series[] = [
+  { key: 'fyct', label: 'FYCt', color: 'var(--chart-1)' },
+  { key: 'fyc', label: 'FYC', color: 'var(--chart-2)' },
+  { key: 'ace', label: 'ACE', color: 'var(--chart-3)' },
 ];
-
-// ─── sub-components ─────────────────────────────────────────────────────────
-
-const StatCard: React.FC<{
-  label: string; value: string; sub: string; bg: string; icon: React.ReactNode;
-}> = ({ label, value, sub, bg, icon }) => (
-  <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-5 flex flex-col">
-    <div className="flex items-center mb-3">
-      <div className={`p-2 ${bg} rounded-lg mr-3`}>{icon}</div>
-      <p className="text-xs font-semibold text-gray-500 uppercase">{label}</p>
-    </div>
-    <p className="text-2xl font-bold text-gray-900">{value}</p>
-    <p className="text-xs text-gray-400 mt-1">{sub}</p>
-  </div>
-);
-
-const GroupBar: React.FC<{
-  label: string; value: number; total: number; pct: number; color: string; fillClass: string;
-}> = ({ label, value, total, pct, fillClass }) => (
-  <div className="mt-3">
-    <div className="flex justify-between items-baseline text-sm text-gray-500 mb-1">
-      <span className="font-semibold text-gray-700">{label}</span>
-      <span>
-        <span className="hidden sm:inline">{rm(value)} of {rm(total)} · </span>
-        <span className="font-bold text-gray-800">{pct.toFixed(1)}%</span>
-      </span>
-    </div>
-    <div className="h-3 bg-gray-200 rounded-full overflow-hidden">
-      <div className={`h-3 rounded-full transition-all duration-700 ${fillClass}`} style={{ width: `${Math.min(pct, 100)}%` }} />
-    </div>
-  </div>
-);
+const CASES_SERIES: Series[] = [{ key: 'noc', label: 'NOC', color: 'var(--chart-1)' }];
+const CASES_SHOWN = new Set(['noc']);
 
 // ─── main page ───────────────────────────────────────────────────────────────
 
 const GroupSalesReport: React.FC = () => {
-  const navigate  = useNavigate();
   const { currentUser } = useAuth();
-  const { salesReports, isLoadingSalesReports, refetchSalesReports, users } = useData();
+  const { salesReports, isLoadingSalesReports, salesReportsError, refetchSalesReports, users } = useData();
 
   const now          = new Date();
   const currentYear  = now.getFullYear();
@@ -80,20 +102,27 @@ const GroupSalesReport: React.FC = () => {
 
   const [selectedYear,  setSelectedYear]  = useState(currentYear);
   const [selectedMonth, setSelectedMonth] = useState(currentMonth);
-  const [trendLines,    setTrendLines]    = useState<Set<string>>(() => new Set(['FYCt', 'FYC']));
-  const [showDownload,  setShowDownload]  = useState(false);
+  const [trendLines,    setTrendLines]    = useState<Set<string>>(() => new Set(['fyct', 'fyc']));
   const [agentSearch,   setAgentSearch]   = useState('');
   // null = "All Groups" overview (multi-group viewers); a key = drilled into that group
   const [selectedGroupKey, setSelectedGroupKey] = useState<string | null>(null);
   const [groups, setGroups] = useState<Group[]>([]);
+  const [groupsFailed,  setGroupsFailed]  = useState(false);
+  const [requestedYear, setRequestedYear] = useState<number | null>(null);
 
   const toggleTrend = (key: string) =>
-    setTrendLines(prev => { const s = new Set(prev); s.has(key) ? s.delete(key) : s.add(key); return s; });
+    setTrendLines(prev => { const s = new Set(prev); if (s.has(key)) s.delete(key); else s.add(key); return s; });
 
-  useEffect(() => { refetchSalesReports(selectedYear); }, [selectedYear]);
+  const loadGroups = () => {
+    setGroupsFailed(false);
+    apiCall('/groups').then(res => setGroups(Array.isArray(res.data) ? res.data : [])).catch(() => setGroupsFailed(true));
+  };
+
   useEffect(() => {
-    apiCall('/groups').then(res => setGroups(Array.isArray(res.data) ? res.data : [])).catch(() => {});
-  }, []);
+    refetchSalesReports(selectedYear);
+    setRequestedYear(selectedYear);
+  }, [selectedYear]);
+  useEffect(() => { loadGroups(); }, []);
 
   if (!currentUser) return null;
 
@@ -103,16 +132,14 @@ const GroupSalesReport: React.FC = () => {
     || currentUser.role === UserRole.TRAINER;
 
   if (!isGroupLeader && !isManagement) {
-    return (
-      <div className="flex flex-col items-center justify-center py-32 text-gray-400">
-        <AlertCircle className="w-8 h-8 mb-3" />
-        <p className="font-medium">You don't have access to the Group Sales Report.</p>
-      </div>
-    );
+    return <EmptyState icon={Lock} title="No access">You don't have access to the Group Sales Report.</EmptyState>;
   }
 
   const allReports: SalesReportType[] = salesReports;
-  const hasData = allReports.length > 0;
+  // The reports of the year picked before stay in memory until the new ones arrive, so check their year.
+  const isLoading = requestedYear !== selectedYear || (isLoadingSalesReports && allReports[0]?.year !== selectedYear);
+  const loadFailed = !isLoading && salesReportsError;
+  const hasData = !isLoading && allReports.length > 0;
   const n = selectedMonth;
   const periodLabel = `Jan–${MONTH_LABELS[n - 1]} ${selectedYear}`;
 
@@ -165,8 +192,6 @@ const GroupSalesReport: React.FC = () => {
   // Group targets are the sum of each agent's personal target (falls back to default).
   const groupFyctTarget      = reports.reduce((s, r) => s + fyctTargetOf(r), 0) || DEFAULT_TARGET;
   const groupFycTarget       = reports.reduce((s, r) => s + fycTargetOf(r),  0) || DEFAULT_TARGET;
-  const groupFycPct          = (totalFyc  / groupFycTarget)  * 100;
-  const groupFyctPct         = (totalFyct / groupFyctTarget) * 100;
   const agentsTargetAchieved = reports.filter(r => sum(r, 'month_fyc') >= fycTargetOf(r)).length;
 
   // ── Sorted agents ────────────────────────────────────────────────────────
@@ -175,13 +200,19 @@ const GroupSalesReport: React.FC = () => {
 
   // ── Monthly trend data ───────────────────────────────────────────────────
 
-  const monthlyTrend = MONTH_LABELS.slice(0, n).map((month, idx) => ({
-    month,
-    FYCt: reports.reduce((s, r) => s + (r.month_fyct?.[idx] ?? 0), 0),
-    FYC:  reports.reduce((s, r) => s + (r.month_fyc?.[idx]  ?? 0), 0),
-    ACE:  reports.reduce((s, r) => s + (r.month_ace?.[idx]  ?? 0), 0),
-    NOC:  reports.reduce((s, r) => s + (r.month_noc?.[idx]  ?? 0), 0),
-  }));
+  // The API sends 0 both for "no sales" and for a month nobody has uploaded. A month is only taken as
+  // not uploaded when nobody has a figure and it was still running when the reports were last written.
+  const importedMonth = allReports.reduce((latest, r) => (r.imported_at > latest ? r.imported_at : latest), '').slice(0, 7);
+  const pendingMonths = MONTH_LABELS.slice(0, n).flatMap((_, idx) => {
+    const noFigures = allReports.every(r => [r.month_fyct, r.month_fyc, r.month_ace, r.month_noc].every(m => !m?.[idx]));
+    return noFigures && importedMonth && `${selectedYear}-${String(idx + 1).padStart(2, '0')}` >= importedMonth ? [idx] : [];
+  });
+
+  const monthlyTrend: TrendPoint[] = MONTH_LABELS.slice(0, n).map((month, idx) => {
+    const total = (key: 'month_fyct' | 'month_fyc' | 'month_ace' | 'month_noc') =>
+      pendingMonths.includes(idx) ? null : reports.reduce((s, r) => s + (r[key]?.[idx] ?? 0), 0);
+    return { month, fyct: total('month_fyct'), fyc: total('month_fyc'), ace: total('month_ace'), noc: total('month_noc') };
+  });
 
   // ── Downloads (ETL-standard format) ─────────────────────────────────────
 
@@ -240,485 +271,274 @@ const GroupSalesReport: React.FC = () => {
     URL.revokeObjectURL(a.href);
   };
 
-  const monthOptions = MONTH_LABELS.map((label, idx) => ({ label, value: idx + 1 }));
+  // ─── what the screen shows ────────────────────────────────────────────────
+  const yearToDate = n === 1 ? `Jan ${selectedYear}` : periodLabel;
+  const pendingLabel = pendingMonths.length === 0 ? '' : pendingMonths.length === 1
+    ? MONTH_LABELS[pendingMonths[0]]
+    : `${MONTH_LABELS[pendingMonths[0]]}–${MONTH_LABELS[pendingMonths[pendingMonths.length - 1]]}`;
+  const drilledIn = !isOverview && multiGroup;
+  // Without the user list nobody can be matched to a group, and everyone lands in "Unassigned".
+  const groupsKnown = users.length > 0;
+
+  const openGroup = (key: string | null) => {
+    setSelectedGroupKey(key);
+    setAgentSearch('');
+    window.scrollTo(0, 0);
+  };
+
+  const groupRows = groupsInScope.map(g => ({
+    key: g.key,
+    name: g.name,
+    note: `${agentCount(g.reports.length)}, ${g.reports.filter(r => sum(r, 'month_fyc') >= fycTargetOf(r)).length} on target`,
+    fyct: g.reports.reduce((s, r) => s + sum(r, 'month_fyct'), 0),
+    fyc: g.reports.reduce((s, r) => s + sum(r, 'month_fyc'), 0),
+    fyctTarget: g.reports.reduce((s, r) => s + fyctTargetOf(r), 0) || DEFAULT_TARGET,
+    fycTarget: g.reports.reduce((s, r) => s + fycTargetOf(r), 0) || DEFAULT_TARGET,
+  }));
+
+  const agentRows = sortedReports.map((r, idx) => {
+    const fyc = sum(r, 'month_fyc');
+    return {
+      report: r,
+      rank: idx + 1,
+      fyct: sum(r, 'month_fyct'),
+      fyc,
+      ace: sum(r, 'month_ace'),
+      noc: sum(r, 'month_noc'),
+      status: statusOf((fyc / fycTargetOf(r)) * 100),
+    };
+  });
+  const q = agentSearch.trim().toLowerCase();
+  const shownAgents = q
+    ? agentRows.filter(({ report: r }) => r.agent_name?.toLowerCase().includes(q) || r.agent_code?.toLowerCase().includes(q))
+    : agentRows;
+
+  const reportLink = (r: SalesReportType) => (
+    <Button asChild variant="outline" size="sm">
+      <Link to={`/sales-report?agent=${r.agent_id}`}>View report<span className="sr-only"> for {r.agent_name}</span></Link>
+    </Button>
+  );
+  const groupButton = (g: { key: string; name: string }) => (
+    <Button variant="outline" size="sm" onClick={() => openGroup(g.key)}>View group<span className="sr-only"> {g.name}</span><ChevronRight aria-hidden /></Button>
+  );
 
   // ─── render ───────────────────────────────────────────────────────────────
 
   return (
-    <div className="space-y-6 pb-12">
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title={drilledIn ? scopeName : 'Group Sales Report'}
+        description={
+          !hasData || !groupsKnown ? yearToDate
+            : drilledIn ? `Group sales report, ${agentCount(reports.length)}, ${yearToDate}`
+            : isOverview ? `${groupsInScope.length} group${groupsInScope.length !== 1 ? 's' : ''}, ${agentCount(reports.length)}, ${yearToDate}`
+            : `${scopeName}, ${agentCount(reports.length)}, ${yearToDate}`
+        }
+        back={drilledIn ? { label: 'All groups', onClick: () => openGroup(null) } : { label: 'Group Progress', to: '/group' }}
+        actions={
+          <>
+            <NativeSelect aria-label="Month" value={selectedMonth} onChange={e => setSelectedMonth(Number(e.target.value))}>
+              {MONTH_LABELS.map((label, idx) => <NativeSelectOption key={label} value={idx + 1}>{label}</NativeSelectOption>)}
+            </NativeSelect>
+            <NativeSelect aria-label="Year" value={selectedYear} onChange={e => setSelectedYear(Number(e.target.value))}>
+              {[currentYear - 1, currentYear, currentYear + 1].map(y => <NativeSelectOption key={y} value={y}>{y}</NativeSelectOption>)}
+            </NativeSelect>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" className="bg-card" disabled={!hasData}><Download aria-hidden /> Download <ChevronDown aria-hidden /></Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44">
+                <DropdownMenuItem onSelect={() => downloadExcel()}>Excel report</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => downloadCSV()}>CSV report</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
+        }
+      />
 
-      {/* ── Page header ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => navigate('/group')}
-            className="p-2 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">Group Sales Report</h1>
-            <p className="text-sm text-gray-500 mt-0.5">
-              {isOverview && multiGroup
-                ? `All groups · ${groupsInScope.length} group${groupsInScope.length !== 1 ? 's' : ''} · ${periodLabel}`
-                : `${scopeName} · ${periodLabel}`}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* Month / Year selectors */}
-          <select
-            value={selectedMonth}
-            onChange={e => setSelectedMonth(Number(e.target.value))}
-            className="text-sm border border-gray-200 rounded-lg pl-3 pr-8 py-2 bg-white text-gray-700 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
-          >
-            {monthOptions.map(m => (
-              <option key={m.value} value={m.value}>{m.label}</option>
-            ))}
-          </select>
-          <select
-            value={selectedYear}
-            onChange={e => setSelectedYear(Number(e.target.value))}
-            className="text-sm border border-gray-200 rounded-lg pl-3 pr-8 py-2 bg-white text-gray-700 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
-          >
-            {[currentYear - 1, currentYear, currentYear + 1].map(y => (
-              <option key={y} value={y}>{y}</option>
-            ))}
-          </select>
-
-          {/* Download */}
-          <div className="relative">
-            <button
-              onClick={() => setShowDownload(v => !v)}
-              className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white text-sm font-semibold rounded-xl hover:bg-blue-700 transition-colors shadow-sm"
-            >
-              <Download className="w-4 h-4" />
-              Download
-              <ChevronDown className={`w-3 h-3 transition-transform ${showDownload ? 'rotate-180' : ''}`} />
-            </button>
-            {showDownload && (
-              <>
-                <div className="fixed inset-0 z-20" onClick={() => setShowDownload(false)} />
-                <div className="absolute right-0 top-full mt-1 w-44 bg-white border border-gray-200 rounded-xl shadow-lg overflow-hidden z-30">
-                  <button onClick={() => { downloadExcel(); setShowDownload(false); }} className="w-full text-left px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 font-medium flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-green-500" />
-                    Excel Report
-                  </button>
-                  <button onClick={() => { downloadCSV(); setShowDownload(false); }} className="w-full text-left px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 font-medium border-t border-gray-100 flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-gray-400" />
-                    CSV Report
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* ── Loading ── */}
-      {isLoadingSalesReports && (
-        <div className="flex items-center justify-center gap-2 py-8 text-gray-400">
-          <Loader2 className="w-5 h-5 animate-spin" />
-          <span className="text-sm">Loading group sales data…</span>
-        </div>
+      {loadFailed && <LoadError title="Group sales didn't load" onRetry={() => refetchSalesReports(selectedYear)} />}
+      {groupsFailed && !loadFailed && (
+        <LoadError title="Group names didn't load" onRetry={loadGroups}>The figures are complete, but groups show without their names.</LoadError>
       )}
 
-      {/* ── Empty state ── */}
-      {!isLoadingSalesReports && !hasData && (
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-12 text-center">
-          <AlertCircle className="w-8 h-8 text-gray-300 mx-auto mb-3" />
-          <p className="font-medium text-gray-700">No sales data for {selectedYear} yet.</p>
-          <p className="text-sm text-gray-400 mt-1">Group sales analytics will appear once an ETL upload has been processed.</p>
+      {isLoading ? (
+        <div role="status" aria-label="Loading group sales" className="flex flex-col gap-6">
+          <Skeleton className="h-40 w-full rounded-xl" />
+          <Skeleton className="h-26 w-full rounded-xl" />
+          <Skeleton className="h-96 w-full rounded-xl" />
         </div>
-      )}
-
-      {!isLoadingSalesReports && hasData && (
+      ) : !hasData ? !loadFailed && (
+        <Card>
+          <EmptyState icon={BarChart2} title={`No sales data for ${selectedYear} yet`}>Group sales show here once a sales report has been uploaded.</EmptyState>
+        </Card>
+      ) : (
         <>
+          <Card>
+            <CardHeader>
+              <CardTitle role="heading" aria-level={2}>{isOverview ? 'Combined target' : 'Group target'}</CardTitle>
+              <CardDescription>{yearToDate}{pendingLabel && `, no ${pendingLabel} figures yet`}. The sum of every agent's own target.</CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-6 md:grid-cols-2 md:gap-10">
+              <TargetProgress large label="FYCt" value={totalFyct} target={groupFyctTarget} />
+              <TargetProgress large label="FYC" value={totalFyc} target={groupFycTarget} />
+            </CardContent>
+          </Card>
 
-        {/* ── Back to overview (when drilled into a group) ── */}
-        {!isOverview && multiGroup && (
-          <button
-            onClick={() => { setSelectedGroupKey(null); setAgentSearch(''); }}
-            className="flex items-center gap-1.5 text-sm font-semibold text-blue-600 hover:text-blue-700 transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            All Groups
-          </button>
-        )}
-
-        {/* ── Section 1: Stat cards ── */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <StatCard
-            label="FYCt YTD"
-            value={rm(totalFyct)}
-            sub={`${scopeName} · ${reports.length} agent${reports.length !== 1 ? 's' : ''}`}
-            bg="bg-blue-50"
-            icon={<TrendingUp className="w-5 h-5 text-blue-600" />}
+          <StatStrip
+            stats={[
+              { label: 'ACE', value: formatRM(totalAce), hint: `${formatRM(Math.round(totalAce / Math.max(reports.length, 1)))} average per agent` },
+              { label: 'NOC', value: formatNumber(totalNoc), hint: `${(totalNoc / Math.max(reports.length, 1)).toFixed(1)} average per agent` },
+              { label: 'Agents on target', value: `${agentsTargetAchieved} of ${reports.length}`, hint: 'Reached their FYC target' },
+            ]}
           />
-          <StatCard
-            label="FYC YTD"
-            value={rm(totalFyc)}
-            sub={`${groupFycPct.toFixed(1)}% of ${isOverview ? 'combined' : scopeName} target`}
-            bg="bg-green-50"
-            icon={<Award className="w-5 h-5 text-green-600" />}
-          />
-          <StatCard
-            label="ACE YTD"
-            value={rm(totalAce)}
-            sub={`${rm(Math.round(totalAce / Math.max(reports.length, 1)))} avg per agent`}
-            bg="bg-emerald-50"
-            icon={<Target className="w-5 h-5 text-emerald-600" />}
-          />
-          <StatCard
-            label="NOC YTD"
-            value={String(totalNoc)}
-            sub={`Avg ${(totalNoc / Math.max(reports.length, 1)).toFixed(1)} per agent`}
-            bg="bg-purple-50"
-            icon={<Users className="w-5 h-5 text-purple-600" />}
-          />
-        </div>
 
-        {/* ── Section 1b: Group overview cards (multi-group "All Groups" view) ── */}
-        {isOverview && (
-          <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
-            <div className="px-6 md:px-8 py-5 border-b border-gray-100 bg-gray-50/50">
-              <h2 className="text-lg font-bold text-gray-900">Groups — Sales Progress</h2>
-              <p className="text-sm text-gray-500 mt-0.5">Select a group to view its agents and full report</p>
-            </div>
-            <div className="p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {groupsInScope.map(g => {
-                const gFyct       = g.reports.reduce((s, r) => s + sum(r, 'month_fyct'), 0);
-                const gFyc        = g.reports.reduce((s, r) => s + sum(r, 'month_fyc'),  0);
-                const gFyctTarget = g.reports.reduce((s, r) => s + fyctTargetOf(r), 0) || DEFAULT_TARGET;
-                const gFycTarget  = g.reports.reduce((s, r) => s + fycTargetOf(r),  0) || DEFAULT_TARGET;
-                const gFyctPct    = (gFyct / gFyctTarget) * 100;
-                const gFycPct     = (gFyc  / gFycTarget)  * 100;
-                const gOnTarget   = g.reports.filter(r => sum(r, 'month_fyc') >= fycTargetOf(r)).length;
-                return (
-                  <div key={g.key} className="bg-white border border-gray-200 rounded-2xl p-5 shadow-sm">
-                    <div className="flex items-start justify-between gap-3 mb-4">
-                      <div className="min-w-0">
-                        <p className="text-base font-bold text-gray-900 truncate">{g.name}</p>
-                        <p className="text-sm text-gray-400">{g.reports.length} agent{g.reports.length !== 1 ? 's' : ''} · {gOnTarget} on target</p>
-                      </div>
-                      <button
-                        onClick={() => { setSelectedGroupKey(g.key); setAgentSearch(''); }}
-                        className="flex-shrink-0 flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 text-white text-sm font-semibold rounded-xl hover:bg-blue-700 transition-colors shadow-sm"
-                      >
-                        View Group
-                        <ArrowRight className="w-4 h-4" />
-                      </button>
-                    </div>
+          {!groupsKnown && (
+            <p className="text-sm text-muted-foreground">Agents couldn't be matched to their groups yet, so they are listed together. Reload the page to try again.</p>
+          )}
 
-                    {/* FYCt */}
-                    <div className="mb-3">
-                      <div className="flex justify-between items-center mb-1.5">
-                        <span className="text-xs font-bold text-blue-600 uppercase tracking-wide">FYCt</span>
-                        <div className="flex items-baseline gap-2.5">
-                          <span className="text-sm font-semibold text-gray-700">{rm(gFyct)}</span>
-                          <span className="text-base font-bold text-blue-700">{gFyctPct.toFixed(1)}%</span>
-                        </div>
-                      </div>
-                      <div className="h-3 bg-gray-100 rounded-full overflow-hidden">
-                        <div className="h-3 rounded-full bg-blue-500 transition-all duration-700" style={{ width: `${Math.min(gFyctPct, 100)}%` }} />
-                      </div>
-                      <div className="flex justify-between items-center text-sm mt-1.5">
-                        <span className="text-gray-500">Target: <span className="font-semibold text-gray-700">{rm(gFyctTarget)}</span></span>
-                        {gFyct < gFyctTarget
-                          ? <span className="text-red-500 font-semibold">Shortage: {rm(gFyctTarget - gFyct)}</span>
-                          : <span className="text-green-600 font-semibold">Target met ✓</span>}
-                      </div>
-                    </div>
-
-                    {/* FYC */}
-                    <div>
-                      <div className="flex justify-between items-center mb-1.5">
-                        <span className="text-xs font-bold text-green-600 uppercase tracking-wide">FYC</span>
-                        <div className="flex items-baseline gap-2.5">
-                          <span className="text-sm font-semibold text-gray-700">{rm(gFyc)}</span>
-                          <span className="text-base font-bold text-green-700">{gFycPct.toFixed(1)}%</span>
-                        </div>
-                      </div>
-                      <div className="h-3 bg-gray-100 rounded-full overflow-hidden">
-                        <div className={`h-3 rounded-full transition-all duration-700 ${gFycPct >= 100 ? 'bg-green-500' : gFycPct >= 75 ? 'bg-green-400' : gFycPct >= 25 ? 'bg-amber-400' : 'bg-red-400'}`} style={{ width: `${Math.min(gFycPct, 100)}%` }} />
-                      </div>
-                      <div className="flex justify-between items-center text-sm mt-1.5">
-                        <span className="text-gray-500">Target: <span className="font-semibold text-gray-700">{rm(gFycTarget)}</span></span>
-                        {gFyc < gFycTarget
-                          ? <span className="text-red-500 font-semibold">Shortage: {rm(gFycTarget - gFyc)}</span>
-                          : <span className="text-green-600 font-semibold">Target met ✓</span>}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* ── Section 2: Agent Sales Progress (single-group detail view) ── */}
-        {!isOverview && (
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
-          <div className="px-6 md:px-8 py-5 border-b border-gray-100 bg-gray-50/50">
-            <div>
-              <div className="flex items-center gap-3 flex-wrap mb-1">
-                <h2 className="text-lg font-bold text-gray-900">{scopeName} — Sales Progress</h2>
-                <span className="text-sm text-gray-400">{agentsTargetAchieved} of {reports.length} reached target</span>
-              </div>
-              {/* Group progress bars — FYCt first, then FYC */}
-              <GroupBar
-                label={`${scopeName} FYCt`}
-                value={totalFyct}
-                total={groupFyctTarget}
-                pct={groupFyctPct}
-                color="#3b82f6"
-                fillClass="bg-blue-500"
-              />
-              <GroupBar
-                label={`${scopeName} FYC`}
-                value={totalFyc}
-                total={groupFycTarget}
-                pct={groupFycPct}
-                color="#22c55e"
-                fillClass="bg-green-500"
-              />
-
-              {/* Search bar */}
-              <div className="relative mt-4">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
-                <input
-                  type="text"
-                  value={agentSearch}
-                  onChange={e => setAgentSearch(e.target.value)}
-                  placeholder="Search by agent name or ID…"
-                  className="w-full pl-9 pr-9 py-2.5 text-sm bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent placeholder:text-gray-400"
-                />
-                {agentSearch && (
-                  <button
-                    onClick={() => setAgentSearch('')}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors"
-                    aria-label="Clear search"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* ── Agent cards — single column, all screen sizes ── */}
-          <div className="p-4 sm:p-6">
-            {(() => {
-              const q = agentSearch.trim().toLowerCase();
-              const filtered = q
-                ? sortedReports.filter(r =>
-                    r.agent_name?.toLowerCase().includes(q) ||
-                    r.agent_code?.toLowerCase().includes(q)
-                  )
-                : sortedReports;
-              return (
-            <div className="space-y-3">
-              {filtered.length === 0 && (
-                <div className="flex flex-col items-center justify-center py-10 text-gray-400">
-                  <Search className="w-6 h-6 mb-2" />
-                  <p className="text-sm font-medium">No agents match "{agentSearch}"</p>
-                  <button onClick={() => setAgentSearch('')} className="mt-2 text-xs text-blue-500 hover:underline">Clear search</button>
+          {isOverview ? (
+            <Card>
+              <CardHeader>
+                <CardTitle role="heading" aria-level={2}>Groups</CardTitle>
+                <CardDescription>Highest FYCt first</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="hidden lg:block">
+                  <Table className="table-fixed">
+                    <TableHeader>
+                      <TableRow className="hover:bg-transparent">
+                        <TableHead className="pl-0">Group</TableHead>
+                        <TableHead className="w-[30%] px-4">FYCt</TableHead>
+                        <TableHead className="w-[30%] px-4">FYC</TableHead>
+                        <TableHead className="w-32 pr-0"><span className="sr-only">Open</span></TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {groupRows.map(g => (
+                        <TableRow key={g.key} className="hover:bg-transparent">
+                          <TableCell className="py-4 pl-0 whitespace-normal">
+                            <p className="font-medium break-words">{g.name}</p>
+                            <p className="mt-0.5 text-muted-foreground">{g.note}</p>
+                          </TableCell>
+                          <TableCell className="px-4 py-4"><TargetProgress hideLabel label="FYCt" name={g.name} value={g.fyct} target={g.fyctTarget} /></TableCell>
+                          <TableCell className="px-4 py-4"><TargetProgress hideLabel label="FYC" name={g.name} value={g.fyc} target={g.fycTarget} /></TableCell>
+                          <TableCell className="py-4 pr-0 text-right">{groupButton(g)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
                 </div>
-              )}
-              {filtered.map((r, idx) => {
-                const agentFyc     = sum(r, 'month_fyc');
-                const agentFyct    = sum(r, 'month_fyct');
-                const agentAce     = sum(r, 'month_ace');
-                const agentNoc     = sum(r, 'month_noc');
-                const fyctTarget   = fyctTargetOf(r);
-                const fycTarget    = fycTargetOf(r);
-                const fyctPct      = (agentFyct / fyctTarget) * 100;
-                const fycPct       = (agentFyc  / fycTarget)  * 100;
-                const fyctShortage = Math.max(fyctTarget - agentFyct, 0);
-                const fycShortage  = Math.max(fycTarget  - agentFyc,  0);
-                const statusCfg = fycPct >= 100
-                  ? { badge: 'bg-green-100 text-green-700 border-green-200',  label: 'Target Met' }
-                  : fycPct >= 75
-                  ? { badge: 'bg-blue-100 text-blue-700 border-blue-200',     label: 'On Track' }
-                  : fycPct >= 25
-                  ? { badge: 'bg-amber-100 text-amber-700 border-amber-200',  label: 'Progressing' }
-                  : { badge: 'bg-red-50 text-red-600 border-red-200',         label: 'Needs Attention' };
-                return (
-                  <div
-                    key={r.id}
-                    className="bg-white border border-gray-200 rounded-2xl p-5 shadow-sm"
-                  >
-                    {/* Name + status */}
-                    <div className="flex items-start justify-between gap-3 mb-5">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span className="flex-shrink-0 w-9 h-9 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-sm font-bold text-slate-600">
-                          {idx + 1}
-                        </span>
+                <ul className="-my-4 flex flex-col divide-y lg:hidden">
+                  {groupRows.map(g => (
+                    <li key={g.key} className="flex flex-col gap-3 py-4">
+                      <div className="flex items-center justify-between gap-3">
                         <div className="min-w-0">
-                          <p className="text-base font-bold text-gray-900 truncate leading-snug">{r.agent_name}</p>
-                          <p className="text-sm text-gray-400">{r.agent_code}</p>
+                          <p className="font-medium break-words">{g.name}</p>
+                          <p className="text-muted-foreground">{g.note}</p>
                         </div>
+                        {groupButton(g)}
                       </div>
-                      <span className={`flex-shrink-0 text-xs font-bold px-2.5 py-1 rounded-full border ${statusCfg.badge}`}>
-                        {statusCfg.label}
-                      </span>
+                      <div className="grid grid-cols-2 gap-5">
+                        <TargetProgress label="FYCt" name={g.name} value={g.fyct} target={g.fyctTarget} />
+                        <TargetProgress label="FYC" name={g.name} value={g.fyc} target={g.fycTarget} />
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </CardContent>
+            </Card>
+          ) : (
+            <Card>
+              <CardHeader className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+                <div className="flex flex-col gap-1">
+                  <CardTitle role="heading" aria-level={2}>Agents</CardTitle>
+                  <CardDescription>Highest FYCt first. Status follows the full-year FYC target.</CardDescription>
+                </div>
+                <SearchInput label="Search agents by name or ID" placeholder="Agent name or ID" value={agentSearch} onChange={e => setAgentSearch(e.target.value)} className="w-full sm:w-72" />
+              </CardHeader>
+              <CardContent>
+                {shownAgents.length === 0 ? (
+                  <EmptyState icon={SearchX} title={`No agents match "${agentSearch.trim()}"`} action={<Button variant="outline" size="sm" onClick={() => setAgentSearch('')}>Clear search</Button>} className="py-8" />
+                ) : (
+                  <>
+                    <div className="hidden lg:block">
+                      <Table className="table-fixed">
+                        <TableHeader>
+                          <TableRow className="hover:bg-transparent">
+                            <TableHead className="w-9 pl-0"><span className="sr-only">Rank</span></TableHead>
+                            <TableHead className="pl-0">Agent</TableHead>
+                            <TableHead className="w-[23%] px-4">FYCt</TableHead>
+                            <TableHead className="w-[23%] px-4">FYC</TableHead>
+                            <TableHead className="w-30 text-right">ACE</TableHead>
+                            <TableHead className="w-14 text-right">NOC</TableHead>
+                            <TableHead className="w-32 pr-0"><span className="sr-only">Open</span></TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {shownAgents.map(({ report: r, rank, fyct, fyc, ace, noc, status }) => (
+                            <TableRow key={r.id} className="hover:bg-transparent">
+                              <TableCell className="py-4 pl-0 align-top text-muted-foreground tabular-nums">{rank}</TableCell>
+                              <TableCell className="py-4 pl-0 align-top whitespace-normal">
+                                <p className="font-medium break-words">{r.agent_name}</p>
+                                <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">{r.agent_code} <Badge variant={status.variant}>{status.label}</Badge></p>
+                              </TableCell>
+                              <TableCell className="px-4 py-4 align-top"><TargetProgress hideLabel label="FYCt" name={r.agent_name} value={fyct} target={fyctTargetOf(r)} /></TableCell>
+                              <TableCell className="px-4 py-4 align-top"><TargetProgress hideLabel label="FYC" name={r.agent_name} value={fyc} target={fycTargetOf(r)} /></TableCell>
+                              <TableCell className="py-4 text-right align-top tabular-nums">{formatRM(ace)}</TableCell>
+                              <TableCell className="py-4 text-right align-top tabular-nums">{formatNumber(noc)}</TableCell>
+                              <TableCell className="py-4 pr-0 text-right">{reportLink(r)}</TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
                     </div>
+                    <ul className="-mb-4 flex flex-col divide-y border-t lg:hidden">
+                      {shownAgents.map(({ report: r, rank, fyct, fyc, ace, noc, status }) => (
+                        <li key={r.id} className="flex flex-col gap-3 py-4">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="font-medium break-words"><span className="mr-2 text-muted-foreground tabular-nums">{rank}</span>{r.agent_name}</p>
+                              <p className="mt-0.5 text-muted-foreground">{r.agent_code}</p>
+                            </div>
+                            <Badge variant={status.variant}>{status.label}</Badge>
+                          </div>
+                          <div className="grid grid-cols-2 gap-5">
+                            <TargetProgress label="FYCt" name={r.agent_name} value={fyct} target={fyctTargetOf(r)} />
+                            <TargetProgress label="FYC" name={r.agent_name} value={fyc} target={fycTargetOf(r)} />
+                          </div>
+                          <div className="flex items-center justify-between gap-3">
+                            <p className="tabular-nums"><span className="text-muted-foreground">ACE</span> {formatRM(ace)} <span className="ml-3 text-muted-foreground">NOC</span> {formatNumber(noc)}</p>
+                            {reportLink(r)}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </CardContent>
+            </Card>
+          )}
 
-                    {/* FYCt — achieved / % / bar / target + shortage on one line */}
-                    <div className="mb-4">
-                      <div className="flex justify-between items-center mb-1.5">
-                        <span className="text-xs font-bold text-blue-600 uppercase tracking-wide">FYCt</span>
-                        <div className="flex items-baseline gap-2.5">
-                          <span className="text-sm font-semibold text-gray-700">{rm(agentFyct)}</span>
-                          <span className="text-base font-bold text-blue-700">{fyctPct.toFixed(1)}%</span>
-                        </div>
-                      </div>
-                      <div className="h-3 bg-gray-100 rounded-full overflow-hidden">
-                        <div className="h-3 rounded-full bg-blue-500 transition-all duration-700" style={{ width: `${Math.min(fyctPct, 100)}%` }} />
-                      </div>
-                      <div className="flex justify-between items-center text-sm mt-1.5">
-                        <span className="text-gray-500">Target: <span className="font-semibold text-gray-700">{rm(fyctTarget)}</span></span>
-                        {fyctShortage > 0 ? (
-                          <span className="text-red-500 font-semibold">Shortage: {rm(fyctShortage)}</span>
-                        ) : (
-                          <span className="text-green-600 font-semibold">Target met ✓</span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* FYC — achieved / % / bar / target + shortage on one line */}
-                    <div className="mb-5">
-                      <div className="flex justify-between items-center mb-1.5">
-                        <span className="text-xs font-bold text-green-600 uppercase tracking-wide">FYC</span>
-                        <div className="flex items-baseline gap-2.5">
-                          <span className="text-sm font-semibold text-gray-700">{rm(agentFyc)}</span>
-                          <span className="text-base font-bold text-green-700">{fycPct.toFixed(1)}%</span>
-                        </div>
-                      </div>
-                      <div className="h-3 bg-gray-100 rounded-full overflow-hidden">
-                        <div className={`h-3 rounded-full transition-all duration-700 ${fycPct >= 100 ? 'bg-green-500' : fycPct >= 75 ? 'bg-green-400' : fycPct >= 25 ? 'bg-amber-400' : 'bg-red-400'}`} style={{ width: `${Math.min(fycPct, 100)}%` }} />
-                      </div>
-                      <div className="flex justify-between items-center text-sm mt-1.5">
-                        <span className="text-gray-500">Target: <span className="font-semibold text-gray-700">{rm(fycTarget)}</span></span>
-                        {fycShortage > 0 ? (
-                          <span className="text-red-500 font-semibold">Shortage: {rm(fycShortage)}</span>
-                        ) : (
-                          <span className="text-green-600 font-semibold">Target met ✓</span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* ACE · NOC · View Report */}
-                    <div className="flex items-center justify-between gap-3 flex-wrap pt-4 border-t border-gray-100">
-                      <div className="flex items-center gap-3">
-                        <div className="bg-gray-50 rounded-xl px-3.5 py-2 border border-gray-100 flex items-center gap-2">
-                          <span className="text-xs font-bold text-gray-400 uppercase">ACE</span>
-                          <span className="text-sm font-bold text-gray-700">{rm(agentAce)}</span>
-                        </div>
-                        <div className="bg-gray-50 rounded-xl px-3.5 py-2 border border-gray-100 flex items-center gap-2">
-                          <span className="text-xs font-bold text-purple-400 uppercase">NOC</span>
-                          <span className="text-sm font-bold text-purple-700">{agentNoc}</span>
-                        </div>
-                      </div>
-                      <button
-                        onClick={() => navigate(`/sales-report?agent=${r.agent_id}`)}
-                        className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 text-white text-sm font-semibold rounded-xl hover:bg-blue-700 transition-colors shadow-sm"
-                      >
-                        View Report
-                        <ArrowRight className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-              );
-            })()}
-
-            {/* Group totals summary */}
-            <div className="mt-4 bg-slate-50 border border-slate-200 rounded-2xl p-4">
-              <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">
-                {scopeName} Total · {periodLabel}
-              </p>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                {[
-                  { key: 'FYCt', value: rm(totalFyct),      dot: 'bg-blue-400',   num: 'text-base font-bold text-blue-700' },
-                  { key: 'FYC',  value: rm(totalFyc),       dot: 'bg-green-400',  num: 'text-base font-bold text-green-700' },
-                  { key: 'ACE',  value: rm(totalAce),       dot: 'bg-gray-400',   num: 'text-base font-bold text-gray-700' },
-                  { key: 'NOC',  value: String(totalNoc),   dot: 'bg-purple-400', num: 'text-base font-bold text-purple-700' },
-                ].map(s => (
-                  <div key={s.key} className="bg-white rounded-xl p-3 border border-slate-100">
-                    <div className="flex items-center gap-1.5 mb-1">
-                      <span className={`w-2 h-2 rounded-full flex-shrink-0 ${s.dot}`} />
-                      <p className="text-[10px] font-bold text-gray-400 uppercase">{s.key}</p>
-                    </div>
-                    <p className={`${s.num} truncate`}>{s.value}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-        )}
-
-        {/* ── Section 3: Monthly Group Trend ── */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
-          <div className="px-6 md:px-8 py-5 border-b border-gray-100 bg-gray-50/50">
-            <h2 className="text-lg font-bold text-gray-900">Monthly Trend — {scopeName}</h2>
-            <p className="text-sm text-gray-500 mt-0.5">
-              {isOverview
-                ? 'Month-by-month aggregate production across all groups combined'
-                : `Month-by-month aggregate production across ${scopeName} members`}
-            </p>
-          </div>
-          <div className="p-6 md:p-8">
-            {/* Individual metric toggles */}
-            <div className="flex flex-wrap gap-1.5 p-2 bg-gray-50 rounded-xl border border-gray-100 mb-5">
-              <span className="self-center text-xs font-bold text-gray-400 uppercase pr-1">Metrics</span>
-              {TREND_LINES.map(cfg => (
-                <button
-                  key={cfg.key}
-                  onClick={() => toggleTrend(cfg.key)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                    trendLines.has(cfg.key)
-                      ? 'bg-white shadow-sm text-gray-800 border border-gray-200'
-                      : 'text-gray-400 hover:text-gray-600 hover:bg-white/60'
-                  }`}
-                >
-                  <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 transition-opacity ${trendLines.has(cfg.key) ? 'opacity-100' : 'opacity-30'}`} style={{ backgroundColor: cfg.color }} />
-                  {cfg.key}
-                </button>
-              ))}
-            </div>
-
-            <ResponsiveContainer width="100%" height={280}>
-              <LineChart data={monthlyTrend} margin={{ top: 5, right: 20, left: 0, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                <XAxis dataKey="month" tick={{ fontSize: 11 }} />
-                <YAxis yAxisId="left"  tick={{ fontSize: 11 }} tickFormatter={v => v >= 1000 ? `${(v / 1000).toFixed(0)}k` : v} />
-                <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 11 }} />
-                <Tooltip formatter={(v: number, name: string) => name === 'NOC' ? [String(v), name] : [rm(v), name]} />
-                <Legend />
-                {TREND_LINES.map(cfg => trendLines.has(cfg.key) && (
-                  <Line
-                    key={cfg.key}
-                    yAxisId={cfg.yAxis}
-                    type="monotone"
-                    dataKey={cfg.key}
-                    stroke={cfg.color}
-                    strokeWidth={2}
-                    dot={{ r: 3 }}
-                  />
-                ))}
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
+          <Card>
+            <CardHeader>
+              <CardTitle role="heading" aria-level={2}>Monthly trend</CardTitle>
+              <CardDescription>
+                {isOverview ? 'All groups together' : groupsKnown ? `All agents in ${scopeName}` : 'All agents'}, {yearToDate}{pendingLabel && `. No figures for ${pendingLabel} yet, so the lines stop before it.`}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-8 lg:grid-cols-2">
+              <TrendChart
+                title="Sales in RM" period={yearToDate} data={monthlyTrend} series={SALES_SERIES} shown={trendLines} onToggle={toggleTrend}
+                format={formatRM} emptyText="No figures for this period yet." loading={false}
+              />
+              <TrendChart
+                title="Cases (NOC)" period={yearToDate} data={monthlyTrend} series={CASES_SERIES} shown={CASES_SHOWN} onToggle={toggleTrend}
+                format={formatNumber} emptyText="No figures for this period yet." loading={false}
+              />
+            </CardContent>
+          </Card>
         </>
       )}
-
     </div>
   );
 };

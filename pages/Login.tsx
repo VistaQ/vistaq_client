@@ -1,8 +1,13 @@
-
 import React, { useRef, useState } from 'react';
-import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { KeyRound, Mail, AlertCircle, CheckCircle, Loader2, WifiOff } from 'lucide-react';
+import { CircleAlert, CircleCheck, WifiOff } from 'lucide-react';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { AuthShell } from '@/components/app/AuthShell';
+import { Spinner } from '@/components/ui/spinner';
 
 /**
  * Sign-in progress, kept in the router's history state so it survives a page reload
@@ -50,9 +55,6 @@ const getLoginError = (err: any, action: 'send' | 'verify'): LoginError => {
   })();
   return { message, isNetwork: false };
 };
-
-const INPUT_CLASS = 'block w-full pl-10 pr-3 py-3 bg-white border border-gray-300 text-gray-900 rounded-lg focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:border-blue-500 transition-colors';
-const LABEL_CLASS = 'block text-xs font-bold text-gray-500 uppercase tracking-wide mb-1.5';
 
 const Login: React.FC = () => {
   const { requestLoginCode, verifyLoginCode, isAuthenticated } = useAuth();
@@ -130,132 +132,100 @@ const Login: React.FC = () => {
   const disabled = pending !== null || paused;
 
   return (
-    <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-xl shadow-2xl w-full max-w-md overflow-hidden border border-gray-100">
-        <div className="bg-blue-600 p-10 text-center">
-          <div className="flex justify-center mb-4">
-            <img src="/vistaq-logo.png" alt="VistaQ" className="h-16 w-auto" />
-          </div>
-          <p className="text-blue-100 text-sm tracking-wide">Sales Performance & Coaching</p>
-          <p className="text-blue-200/70 text-sm mt-1">Version 3.0</p>
-        </div>
+    <AuthShell
+      line="Sales performance and coaching"
+      title={step === 'code' ? 'Enter your code' : 'Sign in'}
+      other={{ question: "Don't have an account?", to: '/signup', label: 'Register as a new agent' }}
+    >
+      <form onSubmit={step === 'code' ? handleVerify : handleSendCode} aria-label="Sign in form">
+        <FieldGroup>
+          {registered && !error && (
+            <Alert role="status" className="border-transparent bg-success-soft text-success">
+              <CircleCheck aria-hidden />
+              <AlertTitle>Your account is ready.</AlertTitle>
+              <AlertDescription className="text-success">
+                {step === 'code' ? 'Enter your code to sign in.' : 'Send yourself a code to sign in.'}
+              </AlertDescription>
+            </Alert>
+          )}
 
-        <div className="p-8">
-          <form onSubmit={step === 'code' ? handleVerify : handleSendCode} className="space-y-6" aria-label="Sign in form">
-            {registered && !error && (
-              <div className="bg-green-50 text-green-700 p-4 rounded-lg flex items-start gap-3 text-sm border border-green-200">
-                <CheckCircle className="w-4 h-4 flex-shrink-0 mt-0.5" aria-hidden="true" />
-                <p>
-                  <span className="font-semibold">Your account is ready.</span>{' '}
-                  {step === 'code' ? 'Enter your code to sign in.' : 'Send yourself a code to sign in.'}
-                </p>
-              </div>
-            )}
+          {error && (
+            <Alert id="login-error" variant="destructive" className="border-transparent bg-destructive-soft">
+              {error.isNetwork ? <WifiOff aria-hidden /> : <CircleAlert aria-hidden />}
+              <AlertTitle>{error.isNetwork ? 'Connection error' : 'Sign-in failed'}</AlertTitle>
+              <AlertDescription>{error.message}</AlertDescription>
+            </Alert>
+          )}
 
-            {error && (
-              <div role="alert" className="bg-red-50 text-red-700 p-4 rounded-lg flex items-start gap-3 text-sm border border-red-200">
-                {error.isNetwork
-                  ? <WifiOff className="w-4 h-4 flex-shrink-0 mt-0.5" aria-hidden="true" />
-                  : <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" aria-hidden="true" />
+          {paused && !error && (
+            <Alert role="status" className="border-transparent bg-warning-soft text-warning">
+              <CircleAlert aria-hidden />
+              <AlertTitle>Too many attempts. Please wait before trying again.</AlertTitle>
+            </Alert>
+          )}
+
+          {/* Keyed, so the code field is a new element and takes focus when its step opens. */}
+          {step === 'email' ? (
+            <Field key="email">
+              <FieldLabel htmlFor="login-email">Email address</FieldLabel>
+              <Input
+                id="login-email"
+                type="email"
+                required
+                autoComplete="email"
+                value={email}
+                onChange={(e) => { setEmail(e.target.value); setError(null); }}
+                placeholder="you@company.com"
+                aria-describedby={error ? 'login-error login-email-hint' : 'login-email-hint'}
+              />
+              <FieldDescription id="login-email-hint">We'll email you a code to sign in with. There's no password.</FieldDescription>
+            </Field>
+          ) : (
+            <Field key="code">
+              <p className="mb-2 leading-relaxed break-words text-muted-foreground" role="status">
+                {resent
+                  ? <>If <strong className="font-medium text-foreground">{sentTo}</strong> has a VistaQ account, a new code is on its way. Codes from earlier emails no longer work.</>
+                  : registered
+                    ? <>Look for a sign-in code at <strong className="font-medium text-foreground">{sentTo}</strong>. Check your spam folder if you don't see it.</>
+                    : <>If <strong className="font-medium text-foreground">{sentTo}</strong> has a VistaQ account, a sign-in code is on its way. Check your spam folder if you don't see it.</>
                 }
-                <div className="flex-1">
-                  <p className="font-semibold mb-0.5">{error.isNetwork ? 'Connection Error' : 'Sign In Failed'}</p>
-                  <p>{error.message}</p>
-                </div>
-              </div>
-            )}
+              </p>
+              <FieldLabel htmlFor="login-code">Sign-in code</FieldLabel>
+              <Input
+                id="login-code"
+                type="text"
+                inputMode="numeric"
+                required
+                autoFocus
+                autoComplete="one-time-code"
+                value={code}
+                onChange={(e) => { setCode(e.target.value); setError(null); }}
+                aria-describedby={error ? 'login-error' : undefined}
+                className="font-medium tracking-widest"
+              />
+            </Field>
+          )}
 
-            {paused && !error && (
-              <div className="bg-amber-50 text-amber-700 p-3 rounded-lg flex items-center gap-2 text-sm border border-amber-200">
-                <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                Too many attempts. Please wait before trying again.
-              </div>
-            )}
+          <Button type="submit" size="lg" disabled={disabled} className="w-full">
+            {step === 'email'
+              ? (pending === 'send' ? <><Spinner /> Sending code...</> : 'Email me a code')
+              : (pending === 'verify' ? <><Spinner /> Signing in...</> : 'Sign in')
+            }
+          </Button>
 
-            {step === 'email' ? (
-              <div>
-                <label htmlFor="login-email" className={LABEL_CLASS}>Email Address</label>
-                <div className="relative">
-                  <Mail className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" aria-hidden="true" />
-                  <input
-                    id="login-email"
-                    type="email"
-                    required
-                    autoComplete="email"
-                    value={email}
-                    onChange={(e) => { setEmail(e.target.value); setError(null); }}
-                    className={INPUT_CLASS}
-                    placeholder="you@company.com"
-                  />
-                </div>
-                <p className="text-xs text-gray-400 mt-1.5">We'll email you a code to sign in with. There's no password.</p>
-              </div>
-            ) : (
-              <div>
-                <p className="text-sm text-gray-600 mb-5 break-words" role="status">
-                  {resent
-                    ? <>If <strong className="text-gray-900">{sentTo}</strong> has a VistaQ account, a new code is on its way. Codes from earlier emails no longer work.</>
-                    : registered
-                      ? <>Look for a sign-in code at <strong className="text-gray-900">{sentTo}</strong>. Check your spam folder if you don't see it.</>
-                      : <>If <strong className="text-gray-900">{sentTo}</strong> has a VistaQ account, a sign-in code is on its way. Check your spam folder if you don't see it.</>
-                  }
-                </p>
-                <label htmlFor="login-code" className={LABEL_CLASS}>Sign-in Code</label>
-                <div className="relative">
-                  <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" aria-hidden="true" />
-                  <input
-                    id="login-code"
-                    type="text"
-                    inputMode="numeric"
-                    required
-                    autoFocus
-                    autoComplete="one-time-code"
-                    value={code}
-                    onChange={(e) => { setCode(e.target.value); setError(null); }}
-                    className={`${INPUT_CLASS} tracking-widest`}
-                  />
-                </div>
-                <div className="flex justify-between gap-4 mt-2">
-                  <button type="button" onClick={handleChangeEmail} disabled={pending !== null} className="text-xs text-blue-600 hover:text-blue-800 hover:underline disabled:opacity-50">
-                    Use a different email
-                  </button>
-                  <button type="button" onClick={handleResend} disabled={disabled} className="text-xs text-blue-600 hover:text-blue-800 hover:underline disabled:opacity-50">
-                    {pending === 'send' ? 'Sending...' : 'Send a new code'}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={disabled}
-              className="w-full bg-blue-600 text-white py-3.5 rounded-lg font-semibold hover:bg-blue-700 transition-all shadow-md shadow-blue-200 disabled:opacity-70 flex items-center justify-center gap-2"
-            >
-              {step === 'email'
-                ? (pending === 'send' ? <><Loader2 className="w-5 h-5 animate-spin" /> Sending code...</> : 'Email Me a Code')
-                : (pending === 'verify' ? <><Loader2 className="w-5 h-5 animate-spin" /> Signing in...</> : 'Sign In')
-              }
-            </button>
-          </form>
-
-          <div className="mt-8 text-center text-sm text-gray-500">
-            <p className="mb-2">Don't have an account?</p>
-            <Link to="/signup" className="text-blue-600 font-bold hover:underline">
-              Register as a new Agent
-            </Link>
-          </div>
-
-          <div className="mt-6 pt-6 border-t border-gray-100 text-center">
-            <p className="text-xs text-gray-400">
-              Need help?{' '}
-              <Link to="/support" className="text-blue-500 hover:text-blue-700 hover:underline font-medium">
-                Contact Support
-              </Link>
-            </p>
-          </div>
-        </div>
-      </div>
-    </div>
+          {step === 'code' && (
+            <div className="-my-2 flex flex-wrap justify-between gap-x-4">
+              <Button variant="link" size="sm" type="button" onClick={handleChangeEmail} disabled={pending !== null} className="px-0">
+                Use a different email
+              </Button>
+              <Button variant="link" size="sm" type="button" onClick={handleResend} disabled={disabled} className="px-0">
+                {pending === 'send' ? 'Sending...' : 'Send a new code'}
+              </Button>
+            </div>
+          )}
+        </FieldGroup>
+      </form>
+    </AuthShell>
   );
 };
 

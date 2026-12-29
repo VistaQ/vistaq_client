@@ -60,12 +60,12 @@ describe('AdminUsers', () => {
     expect(screen.queryByText('Byron Douglas')).not.toBeInTheDocument();
   });
 
-  it('shows the Add User button', async () => {
+  it('shows the Add user button', async () => {
     loginAs('admin');
     renderWithProviders(<AdminUsers />);
 
     await waitFor(() => {
-      expect(screen.getByText('Add User')).toBeInTheDocument();
+      expect(screen.getByText('Add user')).toBeInTheDocument();
     });
   });
 
@@ -73,7 +73,7 @@ describe('AdminUsers', () => {
     async function openAddUser() {
       loginAs('admin');
       renderWithProviders(<AdminUsers />);
-      await userEvent.click(await screen.findByText('Add User'));
+      await userEvent.click(await screen.findByRole('button', { name: 'Add user' }));
       const dialog = within(screen.getByRole('dialog'));
       const [name, email, agentCode] = dialog.getAllByRole('textbox');
       await userEvent.type(name, 'Nur Aina');
@@ -127,12 +127,35 @@ describe('AdminUsers', () => {
     renderWithProviders(<AdminUsers />);
     const leader = td.users.mdrt_stars_leader;
     const row = (await screen.findByText(leader.email)).closest('tr')!;
-    await userEvent.click(within(row).getByTitle('Edit'));
-    const dialog = within(screen.getByRole('dialog'));
+    await userEvent.click(within(row).getByRole('button', { name: `Actions for ${leader.name}` }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Edit' }));
+    const dialog = within(await screen.findByRole('dialog'));
     expect(dialog.getByRole('combobox')).toHaveDisplayValue('Group Leader');
     await userEvent.type(dialog.getAllByRole('textbox')[0], ' Jr');
     await userEvent.click(dialog.getByRole('button', { name: /save user/i }));
 
     await waitFor(() => expect(sent).toEqual({ name: `${leader.name} Jr`, email: leader.email }));
+  });
+
+  it('says the users failed to load, and loads them on retry', async () => {
+    server.use(http.get('/api/users', () => HttpResponse.json({ message: 'boom' }, { status: 500 }), { once: true }));
+    loginAs('admin');
+    renderWithProviders(<AdminUsers />);
+
+    expect(await screen.findByText("Users didn't load")).toBeInTheDocument();
+    expect(screen.queryByText(/no users/i)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Marty Schultz')).toBeInTheDocument();
+    expect(screen.queryByText("Users didn't load")).not.toBeInTheDocument();
+  });
+
+  it('counts the groups a trainer manages', async () => {
+    const trainer = { id: 't9', name: 'Marta Fernandez', email: 'marta@test.com', role: 'trainer', status: 'active', managed_group_ids: ['g1', 'g2'] };
+    server.use(http.get('/api/users', () => HttpResponse.json({ success: true, data: [trainer] })));
+    loginAs('admin');
+    renderWithProviders(<AdminUsers />);
+
+    const row = (await screen.findByText('Marta Fernandez')).closest('tr')!;
+    expect(within(row).getByText('Manages 2 groups')).toBeInTheDocument();
   });
 });

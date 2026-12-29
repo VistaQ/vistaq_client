@@ -1,440 +1,390 @@
-
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Ellipsis, Pencil, Plus, Trash2, UserCheck, Users, UserX } from 'lucide-react';
+import { toast } from 'sonner';
 import { useAuth } from '../context/AuthContext';
 import { User, UserRole, getRoleLabel, Group } from '../types';
 import { apiCall } from '../services/apiClient';
-import {
-  Users,
-  Search,
-  Plus,
-  Edit2,
-  Trash2,
-  Shield,
-  GraduationCap,
-  X,
-  IdCard,
-  Globe
-} from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Dialog, DialogBody, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { confirm } from '@/components/app/confirm';
+import { PageHeader } from '@/components/app/PageHeader';
+import { PersonAvatar } from '@/components/app/PersonAvatar';
+import { SearchInput } from '@/components/app/SearchInput';
+import { Segmented } from '@/components/app/Segmented';
+import { EmptyState, LoadError } from '@/components/app/states';
 
-/** iOS-style animated toggle */
-const ToggleSwitch: React.FC<{
-  checked: boolean;
-  onChange: () => void;
-  disabled?: boolean;
-  title?: string;
-}> = ({ checked, onChange, disabled, title }) => (
-  <button
-    type="button"
-    role="switch"
-    aria-checked={checked}
-    onClick={onChange}
-    disabled={disabled}
-    title={title}
-    className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:opacity-40 disabled:cursor-not-allowed ${
-      checked ? 'bg-green-500' : 'bg-gray-300'
-    }`}
-  >
-    <span
-      className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition-transform duration-200 ease-in-out ${
-        checked ? 'translate-x-5' : 'translate-x-0'
-      }`}
-    />
-  </button>
-);
+type StatusFilter = 'active' | 'inactive' | 'all';
 
-const AdminUsers: React.FC = () => {
-  const { currentUser, addUser, updateUser, deleteUser, deactivateUser, reactivateUser } = useAuth();
-  if (!currentUser || currentUser.role !== UserRole.ADMIN) return null;
+const isInactive = (user: User) => (user as { status?: string }).status === 'inactive';
 
-  const [users, setUsers] = useState<User[]>([]);
-  const [groups, setGroups] = useState<Group[]>([]);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [filterRole, setFilterRole] = useState<string>('all');
-  const [filterStatus, setFilterStatus] = useState<'all' | 'active' | 'inactive'>('active');
-  const [confirmDeactivateId, setConfirmDeactivateId] = useState<string | null>(null);
+const NEW_USER: Partial<User> = { name: '', email: '', role: UserRole.AGENT, group_id: '', agent_code: '', managedGroupIds: [] };
 
-  const fetchData = async () => {
-    const [usersRes, groupsRes] = await Promise.all([
-      apiCall('/users').catch(() => ({ data: [] })),
-      apiCall('/groups').catch(() => ({ data: [] })),
-    ]);
-    setUsers(Array.isArray(usersRes.data) ? usersRes.data : []);
-    setGroups(Array.isArray(groupsRes.data) ? groupsRes.data : []);
-  };
+interface UserFormProps {
+  /** Without an id, this is a new user. */
+  user: Partial<User>;
+  onSaved: () => void;
+}
 
-  useEffect(() => { fetchData(); }, []);
-  
-  // Modal State
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [editingUser, setEditingUser] = useState<Partial<User> | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+/** Mounted each time the dialog opens, so it always starts from the user it was given. */
+const UserForm: React.FC<UserFormProps> = ({ user, onSaved }) => {
+  const { addUser, updateUser } = useAuth();
+  const [draft, setDraft] = useState<Partial<User>>(user);
+  const [errors, setErrors] = useState<{ name?: string; email?: string; agentCode?: string; form?: string }>({});
+  const [saving, setSaving] = useState(false);
+  const isNew = !user.id;
+  const savedRole = isNew ? undefined : user.role;
 
-  const [saveError, setSaveError] = useState('');
-  const savedRole = users.find(u => u.id === editingUser?.id)?.role;
+  const change = (updates: Partial<User>) => setDraft(prev => ({ ...prev, ...updates }));
 
-  const filteredUsers = users.filter(user => {
-    const matchesSearch = user.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                          user.email.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesRole = filterRole === 'all' || user.role === filterRole;
-    const matchesStatus = filterStatus === 'all' || (user as any).status === filterStatus || (filterStatus === 'active' && !(user as any).status);
-    return matchesSearch && matchesRole && matchesStatus;
-  });
-
-  const handleDeactivateUser = async (id: string) => {
-    await deactivateUser(id);
-    setConfirmDeactivateId(null);
-    setUsers(prev => prev.map(u => u.id === id ? { ...u, status: 'inactive' } as any : u));
-  };
-
-  const handleReactivateUser = async (id: string) => {
-    await reactivateUser(id);
-    setUsers(prev => prev.map(u => u.id === id ? { ...u, status: 'active' } as any : u));
-  };
-
-  const handleOpenModal = (user?: User) => {
-    setSaveError('');
-    if (user) {
-      setEditingUser({ ...user });
-    } else {
-      // New User Default
-      setEditingUser({
-        name: '',
-        email: '',
-        role: UserRole.AGENT,
-        group_id: '',
-        agent_code: '',
-        managedGroupIds: []
-      });
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const found: typeof errors = {};
+    if (!draft.name) found.name = 'Enter a name.';
+    if (!draft.email) found.email = 'Enter an email address.';
+    if (isNew && draft.role === UserRole.AGENT && !draft.agent_code?.trim()) {
+      found.agentCode = 'Enter an agent code. Every new agent needs an unused one.';
     }
-    setIsModalOpen(true);
-  };
+    setErrors(found);
+    if (Object.keys(found).length > 0) return;
 
-  const handleSaveUser = async () => {
-    if (!editingUser || !editingUser.name || !editingUser.email) return;
-
-    setSaveError('');
-    if (!editingUser.id && editingUser.role === UserRole.AGENT && !editingUser.agent_code?.trim()) {
-      setSaveError('Enter an agent code. Every new agent needs an unused one.');
-      return;
-    }
+    setSaving(true);
     try {
-      if (editingUser.id) {
+      if (user.id) {
         // Send the role only when it changed: the API refuses "group_leader" here, so sending
         // it back unchanged would block every edit to a group leader.
-        const { id, name, email, role } = editingUser;
-        await updateUser(id, { name, email, ...(role !== savedRole ? { role } : {}) });
+        const { name, email, role } = draft;
+        await updateUser(user.id, { name, email, ...(role !== savedRole ? { role } : {}) });
       } else {
-        await addUser(editingUser);
+        await addUser(draft);
       }
     } catch (err: any) {
-      setSaveError(err?.message || 'Failed to save the user. Please try again.');
+      setErrors({ form: err?.message || 'Failed to save the user. Please try again.' });
+      setSaving(false);
       return;
     }
-    setIsModalOpen(false);
-    setEditingUser(null);
-    fetchData();
-  };
-
-  const handleDeleteUser = async (id: string) => {
-    await deleteUser(id);
-    setConfirmDeleteId(null);
-    fetchData();
+    onSaved();
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
-        <div>
-           <h1 className="text-2xl font-bold text-gray-900">User Management</h1>
-           <p className="text-sm text-gray-500">Add, edit, and remove system users.</p>
-        </div>
-        <button
-          onClick={() => handleOpenModal()}
-          className="self-start sm:self-auto bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 flex items-center shadow-sm whitespace-nowrap"
-        >
-          <Plus className="w-4 h-4 mr-2" />
-          Add User
-        </button>
-      </div>
+    <form noValidate onSubmit={handleSave} className="flex min-h-0 flex-col">
+      <DialogHeader>
+        <DialogTitle>{isNew ? 'Add user' : 'Edit user'}</DialogTitle>
+        <DialogDescription>
+          {isNew
+            ? 'Set groups, trainers and leaders in Group Management. To make someone a leader, add them as an agent first.'
+            : 'Set groups, trainers and leaders in Group Management.'}
+        </DialogDescription>
+      </DialogHeader>
+      <DialogBody>
+        <FieldGroup>
+          <Field data-invalid={Boolean(errors.name)}>
+            <FieldLabel htmlFor="user-name">Name</FieldLabel>
+            <Input id="user-name" value={draft.name ?? ''} onChange={e => change({ name: e.target.value })} required autoComplete="off" aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? 'user-name-error' : undefined} />
+            <FieldError id="user-name-error">{errors.name}</FieldError>
+          </Field>
 
-      {/* Filters */}
-      <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex flex-wrap gap-4 items-center">
-        <div className="relative flex-1 max-w-md">
-          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4" />
-          <input 
-            type="text" 
-            placeholder="Search users..."
-            className="w-full pl-10 pr-4 py-2 bg-gray-50 border border-gray-300 text-gray-900 rounded-lg focus-visible:ring-2 focus-visible:ring-blue-500 focus:outline-none"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-          />
-        </div>
-        <select
-           className="bg-gray-50 border border-gray-300 text-gray-900 rounded-md shadow-sm pl-2 pr-8 py-2"
-           value={filterRole}
-           onChange={(e) => setFilterRole(e.target.value)}
-        >
-            <option value="all">All Roles</option>
-            <option value={UserRole.ADMIN}>{getRoleLabel(UserRole.ADMIN)}</option>
-            <option value={UserRole.MASTER_TRAINER}>{getRoleLabel(UserRole.MASTER_TRAINER)}</option>
-            <option value={UserRole.TRAINER}>{getRoleLabel(UserRole.TRAINER)}</option>
-            <option value={UserRole.GROUP_LEADER}>{getRoleLabel(UserRole.GROUP_LEADER)}</option>
-            <option value={UserRole.AGENT}>{getRoleLabel(UserRole.AGENT)}</option>
-        </select>
-        <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-lg">
-          {(['active', 'inactive', 'all'] as const).map(s => (
-            <button
-              key={s}
-              onClick={() => setFilterStatus(s)}
-              className={`px-3 py-1.5 rounded-md text-xs font-semibold capitalize transition-all ${
-                filterStatus === s ? 'bg-white shadow text-gray-900' : 'text-gray-500 hover:text-gray-700'
-              }`}
-            >
-              {s === 'all' ? 'All Status' : s.charAt(0).toUpperCase() + s.slice(1)}
-            </button>
+          <Field data-invalid={Boolean(errors.email)}>
+            <FieldLabel htmlFor="user-email">Email</FieldLabel>
+            <Input id="user-email" type="email" value={draft.email ?? ''} onChange={e => change({ email: e.target.value })} required autoComplete="off" aria-invalid={Boolean(errors.email)} aria-describedby={errors.email ? 'user-email-error' : isNew ? 'user-email-hint' : undefined} />
+            {isNew && <FieldDescription id="user-email-hint">Their sign-in codes are sent here. There's no password.</FieldDescription>}
+            <FieldError id="user-email-error">{errors.email}</FieldError>
+          </Field>
+
+          <Field>
+            <FieldLabel htmlFor="user-role">Role</FieldLabel>
+            <NativeSelect id="user-role" value={draft.role} onChange={e => change({ role: e.target.value as UserRole })}>
+              <NativeSelectOption value={UserRole.AGENT}>{getRoleLabel(UserRole.AGENT)}</NativeSelectOption>
+              {/* Only to show a current leader's role: Group Management makes new ones */}
+              {savedRole === UserRole.GROUP_LEADER && (
+                <NativeSelectOption value={UserRole.GROUP_LEADER}>{getRoleLabel(UserRole.GROUP_LEADER)}</NativeSelectOption>
+              )}
+              <NativeSelectOption value={UserRole.TRAINER}>{getRoleLabel(UserRole.TRAINER)}</NativeSelectOption>
+              <NativeSelectOption value={UserRole.MASTER_TRAINER}>{getRoleLabel(UserRole.MASTER_TRAINER)}</NativeSelectOption>
+              <NativeSelectOption value={UserRole.ADMIN}>{getRoleLabel(UserRole.ADMIN)}</NativeSelectOption>
+            </NativeSelect>
+          </Field>
+
+          {isNew && draft.role === UserRole.AGENT && (
+            <Field data-invalid={Boolean(errors.agentCode)}>
+              <FieldLabel htmlFor="user-agent-code">Agent code</FieldLabel>
+              <Input id="user-agent-code" value={draft.agent_code ?? ''} onChange={e => change({ agent_code: e.target.value })} placeholder="e.g. AGT-12345" autoComplete="off" aria-invalid={Boolean(errors.agentCode)} aria-describedby={errors.agentCode ? 'user-agent-code-error' : undefined} />
+              <FieldError id="user-agent-code-error">{errors.agentCode}</FieldError>
+            </Field>
+          )}
+          {/* The API takes no agent code when a user is edited, so it is shown and not offered as a field. */}
+          {!isNew && draft.role === UserRole.AGENT && user.agent_code && (
+            <p className="text-sm text-muted-foreground">Agent code <span className="font-medium text-foreground">{user.agent_code}</span> can't be changed here.</p>
+          )}
+
+          <FieldError>{errors.form}</FieldError>
+        </FieldGroup>
+      </DialogBody>
+      <DialogFooter>
+        <DialogClose asChild><Button type="button" variant="outline">Cancel</Button></DialogClose>
+        <Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save user'}</Button>
+      </DialogFooter>
+    </form>
+  );
+};
+
+interface UserMenuProps {
+  user: User;
+  isSelf: boolean;
+  onEdit: () => void;
+  onDeactivate: () => void;
+  onReactivate: () => void;
+  onDelete: () => void;
+}
+
+const UserMenu: React.FC<UserMenuProps> = ({ user, isSelf, onEdit, onDeactivate, onReactivate, onDelete }) => {
+  // Runs once the menu has closed. Opening a dialog any earlier makes it remember the menu item,
+  // which is gone by the time the dialog closes, and keyboard focus is lost.
+  const chosen = useRef<(() => void) | null>(null);
+  const choose = (action: () => void) => () => { chosen.current = action; };
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${user.name}`}><Ellipsis aria-hidden /></Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-60" onCloseAutoFocus={() => { chosen.current?.(); chosen.current = null; }}>
+        <DropdownMenuItem onSelect={choose(onEdit)}><Pencil aria-hidden />Edit</DropdownMenuItem>
+        {isInactive(user) ? (
+          <DropdownMenuItem onSelect={choose(onReactivate)}><UserCheck aria-hidden />Reactivate</DropdownMenuItem>
+        ) : (
+          <DropdownMenuItem disabled={isSelf} onSelect={choose(onDeactivate)}>
+            <UserX aria-hidden />{isSelf ? "Can't deactivate yourself" : 'Deactivate'}
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem variant="destructive" onSelect={choose(onDelete)}><Trash2 aria-hidden />Delete</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+};
+
+const UserManagement: React.FC = () => {
+  const { currentUser, deleteUser, deactivateUser, reactivateUser } = useAuth();
+
+  const [users, setUsers] = useState<User[]>([]);
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [usersFailed, setUsersFailed] = useState(false);
+  const [groupsFailed, setGroupsFailed] = useState(false);
+
+  const [searchTerm, setSearchTerm] = useState('');
+  const [filterRole, setFilterRole] = useState<string>('all');
+  const [filterStatus, setFilterStatus] = useState<StatusFilter>('active');
+
+  const [formOpen, setFormOpen] = useState(false);
+  const [formUser, setFormUser] = useState<Partial<User>>(NEW_USER);
+  const opener = useRef<HTMLElement | null>(null);
+
+  const fetchData = async () => {
+    const [usersRes, groupsRes] = await Promise.allSettled([apiCall('/users'), apiCall('/groups')]);
+    setUsersFailed(usersRes.status === 'rejected');
+    setGroupsFailed(groupsRes.status === 'rejected');
+    if (usersRes.status === 'fulfilled') {
+      const raw = Array.isArray(usersRes.value?.data) ? usersRes.value.data : [];
+      setUsers(raw.map((u: any) => ({ ...u, managedGroupIds: u.managed_group_ids ?? [] })));
+    }
+    if (groupsRes.status === 'fulfilled') setGroups(Array.isArray(groupsRes.value?.data) ? groupsRes.value.data : []);
+    setLoading(false);
+  };
+
+  useEffect(() => { fetchData(); }, []);
+
+  const retry = () => { setLoading(true); fetchData(); };
+
+  const term = searchTerm.toLowerCase();
+  const filteredUsers = users.filter(user => {
+    const matchesSearch = user.name.toLowerCase().includes(term) || user.email.toLowerCase().includes(term);
+    const matchesRole = filterRole === 'all' || user.role === filterRole;
+    const matchesStatus = filterStatus === 'all' || (filterStatus === 'inactive') === isInactive(user);
+    return matchesSearch && matchesRole && matchesStatus;
+  });
+  const isFiltered = Boolean(searchTerm) || filterRole !== 'all' || filterStatus !== 'active';
+
+  const openForm = (user: Partial<User>) => { setFormUser(user); setFormOpen(true); };
+
+  const setStatus = (id: string, status: 'active' | 'inactive') =>
+    setUsers(prev => prev.map(u => (u.id === id ? { ...u, status } as User : u)));
+
+  const handleDeactivate = async (user: User) => {
+    const ok = await confirm({
+      title: `Deactivate ${user.name}?`,
+      description: 'This ends their session now and stops them signing in. You can reactivate them at any time.',
+      action: 'Deactivate user',
+    });
+    if (!ok) return;
+    try {
+      await deactivateUser(user.id);
+      setStatus(user.id, 'inactive');
+    } catch (err: any) {
+      toast.error(`${user.name} was not deactivated`, { description: err?.message || 'Please try again.' });
+    }
+  };
+
+  const handleReactivate = async (user: User) => {
+    try {
+      await reactivateUser(user.id);
+      setStatus(user.id, 'active');
+    } catch (err: any) {
+      toast.error(`${user.name} was not reactivated`, { description: err?.message || 'Please try again.' });
+    }
+  };
+
+  const handleDelete = async (user: User) => {
+    const ok = await confirm({
+      title: `Delete ${user.name}?`,
+      description: "This can't be undone.",
+      action: 'Delete user',
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      await deleteUser(user.id);
+    } catch (err: any) {
+      toast.error(`${user.name} was not deleted`, { description: err?.message || 'Please try again.' });
+      return;
+    }
+    fetchData();
+  };
+
+  const groupText = (user: User) => {
+    if (user.role === UserRole.TRAINER) {
+      const count = user.managedGroupIds?.length ?? 0;
+      return count > 0 ? `Manages ${count} ${count === 1 ? 'group' : 'groups'}` : 'No groups assigned';
+    }
+    return groups.find(g => g.id === user.group_id)?.name;
+  };
+
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title="User Management"
+        description="Add, edit, deactivate and remove users."
+        actions={<Button onClick={() => openForm(NEW_USER)}><Plus aria-hidden />Add user</Button>}
+      />
+
+      <div className="flex flex-wrap items-center gap-3">
+        <SearchInput label="Search users by name or email" placeholder="Search users..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)} className="w-full sm:w-72" />
+        <NativeSelect aria-label="Role" value={filterRole} onChange={e => setFilterRole(e.target.value)} className="max-sm:flex-1">
+          <NativeSelectOption value="all">All roles</NativeSelectOption>
+          {[UserRole.ADMIN, UserRole.MASTER_TRAINER, UserRole.TRAINER, UserRole.GROUP_LEADER, UserRole.AGENT].map(role => (
+            <NativeSelectOption key={role} value={role}>{getRoleLabel(role)}</NativeSelectOption>
           ))}
-        </div>
+        </NativeSelect>
+        <Segmented<StatusFilter>
+          label="Status"
+          value={filterStatus}
+          onChange={setFilterStatus}
+          options={[{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Inactive' }, { value: 'all', label: 'All' }]}
+        />
       </div>
 
-      {/* Users List */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left min-w-[600px]">
-             <thead className="bg-gray-50 border-b">
-                <tr>
-                   <th className="px-4 md:px-6 py-3 text-xs font-bold text-gray-500 uppercase">Name</th>
-                   <th className="px-4 md:px-6 py-3 text-xs font-bold text-gray-500 uppercase">Role</th>
-                   <th className="hidden sm:table-cell px-4 md:px-6 py-3 text-xs font-bold text-gray-500 uppercase">Agent Code</th>
-                   <th className="hidden md:table-cell px-4 md:px-6 py-3 text-xs font-bold text-gray-500 uppercase">Group</th>
-                   <th className="px-4 md:px-6 py-3 text-xs font-bold text-gray-500 uppercase">Status</th>
-                   <th className="px-4 md:px-6 py-3 text-xs font-bold text-gray-500 uppercase text-right">Actions</th>
-                </tr>
-             </thead>
-             <tbody className="divide-y divide-gray-100">
-                {filteredUsers.map(user => (
-                   <tr key={user.id} className="hover:bg-gray-50">
-                      <td className="px-4 md:px-6 py-4">
-                         <div className="flex items-center">
-                            <div className={`w-8 h-8 rounded-full flex items-center justify-center mr-3 font-bold text-xs text-white flex-shrink-0
-                               ${user.role === UserRole.ADMIN ? 'bg-red-500' :
-                                 user.role === UserRole.MASTER_TRAINER ? 'bg-slate-800' :
-                                 user.role === UserRole.TRAINER ? 'bg-purple-500' : 'bg-blue-500'}`}>
-                               {user.name.charAt(0)}
-                            </div>
-                            <div className="min-w-0">
-                               <div className="font-medium text-gray-900 truncate max-w-[120px] sm:max-w-none">{user.name}</div>
-                               <div className="text-xs text-gray-500 truncate max-w-[120px] sm:max-w-none">{user.email}</div>
-                            </div>
-                         </div>
-                      </td>
-                      <td className="px-4 md:px-6 py-4">
-                         <span className={`px-2 py-1 rounded-full text-xs font-bold flex items-center w-fit whitespace-nowrap
-                            ${user.role === UserRole.ADMIN ? 'bg-red-100 text-red-700' :
-                              user.role === UserRole.MASTER_TRAINER ? 'bg-gray-100 text-gray-700' :
-                              user.role === UserRole.TRAINER ? 'bg-purple-100 text-purple-700' :
-                              'bg-blue-100 text-blue-700'}`}>
-                            {user.role === UserRole.MASTER_TRAINER && <Globe className="w-3 h-3 mr-1" />}
-                            {getRoleLabel(user.role)}
-                         </span>
-                      </td>
-                      <td className="hidden sm:table-cell px-4 md:px-6 py-4 text-sm text-gray-600">
-                         {user.agent_code || '-'}
-                      </td>
-                      <td className="hidden md:table-cell px-4 md:px-6 py-4 text-sm text-gray-600">
-                         {user.role === UserRole.TRAINER ? (
-                            user.managedGroupIds && user.managedGroupIds.length > 0
-                               ? <span className="text-purple-600">Manages {user.managedGroupIds.length} Groups</span>
-                               : <span className="text-gray-400">No Groups Assigned</span>
-                         ) : (
-                            groups.find(g => g.id === user.group_id)?.name || '-'
-                         )}
-                      </td>
-                      <td className="px-4 md:px-6 py-4">
-                         {(user as any).status === 'inactive' ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-bold bg-gray-100 text-gray-500 whitespace-nowrap">
-                              <span className="w-1.5 h-1.5 rounded-full bg-gray-400 inline-block" /> Inactive
-                            </span>
-                         ) : (
-                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-bold bg-green-100 text-green-700 whitespace-nowrap">
-                              <span className="w-1.5 h-1.5 rounded-full bg-green-500 inline-block" /> Active
-                            </span>
-                         )}
-                      </td>
-                      <td className="px-4 md:px-6 py-4 text-right">
-                         <div className="flex items-center justify-end gap-2 md:gap-3">
-                           <ToggleSwitch
-                             checked={(user as any).status !== 'inactive'}
-                             onChange={() => {
-                               if (user.id === currentUser.id) return;
-                               if ((user as any).status === 'inactive') {
-                                 handleReactivateUser(user.id);
-                               } else {
-                                 setConfirmDeactivateId(user.id);
-                               }
-                             }}
-                             disabled={user.id === currentUser.id}
-                             title={user.id === currentUser.id ? 'Cannot deactivate yourself' : (user as any).status === 'inactive' ? 'Reactivate user' : 'Deactivate user'}
-                           />
-                           <button onClick={() => handleOpenModal(user)} className="text-blue-600 hover:text-blue-800 p-1" title="Edit">
-                              <Edit2 className="w-4 h-4" />
-                           </button>
-                           <button onClick={() => setConfirmDeleteId(user.id)} className="text-red-600 hover:text-red-800 p-1" title="Delete">
-                              <Trash2 className="w-4 h-4" />
-                           </button>
-                         </div>
-                      </td>
-                   </tr>
-                ))}
-                {filteredUsers.length === 0 && (
-                  <tr>
-                    <td colSpan={6} className="px-6 py-12 text-center text-gray-500">
-                      <p className="font-medium">No users match your search.</p>
-                      {(searchTerm || filterRole !== 'all' || filterStatus !== 'active') && (
-                        <button
-                          onClick={() => { setSearchTerm(''); setFilterRole('all'); setFilterStatus('active'); }}
-                          className="mt-2 text-sm text-blue-600 hover:underline"
-                        >
-                          Clear filters
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                )}
-             </tbody>
-          </table>
-        </div>
-      </div>
+      {usersFailed && <LoadError title="Users didn't load" onRetry={retry} />}
+      {!usersFailed && groupsFailed && <LoadError title="Group names didn't load" onRetry={retry}>Users are listed without their group.</LoadError>}
 
-      {/* Deactivate Confirmation Modal */}
-      {confirmDeactivateId && (
-        <div className="fixed inset-0 !mt-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true">
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-sm overflow-hidden">
-            <div className="px-6 py-4 bg-amber-500 flex justify-between items-center">
-              <h3 className="font-semibold text-white">Deactivate User</h3>
-              <button onClick={() => setConfirmDeactivateId(null)} className="text-white/70 hover:text-white p-1 rounded-full hover:bg-white/20 transition-colors"><X className="w-5 h-5" /></button>
-            </div>
-            <div className="p-6 space-y-4">
-              <p className="text-gray-700">This will immediately end the user's session and prevent them from logging in. You can reactivate them at any time.</p>
-              <div className="flex justify-end gap-3 pt-2">
-                <button onClick={() => setConfirmDeactivateId(null)} className="px-4 py-2 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 font-medium">Cancel</button>
-                <button onClick={() => handleDeactivateUser(confirmDeactivateId)} className="px-4 py-2 rounded-lg bg-amber-500 text-white hover:bg-amber-600 font-bold">Yes, Deactivate</button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Add/Edit Modal */}
-      {/* Delete Confirmation Modal */}
-      {confirmDeleteId && (
-        <div className="fixed inset-0 !mt-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-label="Confirm Delete">
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-sm overflow-hidden animate-in fade-in zoom-in duration-200">
-            <div className="px-6 py-4 bg-red-600 flex justify-between items-center">
-              <h3 className="font-semibold text-white">Delete User</h3>
-              <button onClick={() => setConfirmDeleteId(null)} aria-label="Close" className="text-white/70 hover:text-white p-1 rounded-full hover:bg-white/20 transition-colors"><X className="w-5 h-5" /></button>
-            </div>
-            <div className="p-6 space-y-4">
-              <p className="text-gray-700">Are you sure you want to delete this user? This action cannot be undone.</p>
-              <div className="flex justify-end gap-3 pt-2">
-                <button onClick={() => setConfirmDeleteId(null)} className="px-4 py-2 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 font-medium">Cancel</button>
-                <button onClick={() => handleDeleteUser(confirmDeleteId)} className="px-4 py-2 rounded-lg bg-red-600 text-white hover:bg-red-700 font-bold">Delete</button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {isModalOpen && editingUser && (
-         <div className="fixed inset-0 !mt-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-label={editingUser.id ? 'Edit User' : 'Add New User'}>
-            <div className="bg-white rounded-xl shadow-xl w-full max-w-lg overflow-hidden animate-in fade-in zoom-in duration-200 max-h-[90vh] flex flex-col">
-               <div className="px-6 py-4 bg-blue-600 flex justify-between items-center flex-shrink-0">
-                  <h3 className="font-semibold text-white">{editingUser.id ? 'Edit User' : 'Add New User'}</h3>
-                  <button onClick={() => setIsModalOpen(false)} aria-label="Close" className="text-white/70 hover:text-white p-1 rounded-full hover:bg-white/20 transition-colors"><X className="w-5 h-5" /></button>
-               </div>
-               <div className="p-6 space-y-4 overflow-y-auto">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                     <div>
-                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Name</label>
-                        <input
-                           type="text"
-                           className="w-full bg-gray-50 border border-gray-300 text-gray-900 pl-2 pr-8 py-2 rounded"
-                           value={editingUser.name}
-                           onChange={e => setEditingUser({...editingUser, name: e.target.value})}
-                           required
-                        />
-                     </div>
-                     <div>
-                        <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Email</label>
-                        <input
-                           type="email"
-                           className="w-full bg-gray-50 border border-gray-300 text-gray-900 pl-2 pr-8 py-2 rounded"
-                           value={editingUser.email}
-                           onChange={e => setEditingUser({...editingUser, email: e.target.value})}
-                           required
-                        />
-                        {!editingUser.id && (
-                           <p className="text-xs text-gray-400 mt-1">Their sign-in codes are sent here. There's no password.</p>
-                        )}
-                     </div>
-                  </div>
-                  
-                  <div>
-                     <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Role</label>
-                     <select 
-                        className="w-full bg-gray-50 border border-gray-300 text-gray-900 pl-2 pr-8 py-2 rounded"
-                        value={editingUser.role}
-                        onChange={e => setEditingUser({...editingUser, role: e.target.value as UserRole})}
-                     >
-                        <option value={UserRole.AGENT}>{getRoleLabel(UserRole.AGENT)}</option>
-                        {/* Only to show a current leader's role: Group Management makes new ones */}
-                        {savedRole === UserRole.GROUP_LEADER && (
-                           <option value={UserRole.GROUP_LEADER}>{getRoleLabel(UserRole.GROUP_LEADER)}</option>
-                        )}
-                        <option value={UserRole.TRAINER}>{getRoleLabel(UserRole.TRAINER)}</option>
-                        <option value={UserRole.MASTER_TRAINER}>{getRoleLabel(UserRole.MASTER_TRAINER)}</option>
-                        <option value={UserRole.ADMIN}>{getRoleLabel(UserRole.ADMIN)}</option>
-                     </select>
-                  </div>
-
-                  {/* Agent Code - ONLY IF AGENT */}
-                  {editingUser.role === UserRole.AGENT && (
-                      <div>
-                          <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Agent Code</label>
-                          <div className="relative">
-                              <IdCard className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-4 h-4" />
-                              <input 
-                                 type="text" 
-                                 className="w-full pl-9 bg-gray-50 border border-gray-300 text-gray-900 p-2 rounded" 
-                                 value={editingUser.agent_code || ''}
-                                 onChange={e => setEditingUser({...editingUser, agent_code: e.target.value})}
-                                 placeholder="e.g. AGT-12345"
-                              />
-                          </div>
+      {loading ? (
+        <Card className="gap-4 px-4" aria-busy="true" aria-label="Loading users">
+          {[0, 1, 2, 3, 4, 5].map(i => <Skeleton key={i} className="h-10 w-full" />)}
+        </Card>
+      ) : usersFailed && users.length === 0 ? null : filteredUsers.length === 0 ? (
+        <Card>
+          <EmptyState
+            icon={Users}
+            title={users.length === 0 ? 'No users yet' : 'No users match your search'}
+            action={isFiltered && (
+              <Button variant="outline" onClick={() => { setSearchTerm(''); setFilterRole('all'); setFilterStatus('active'); }}>Clear filters</Button>
+            )}
+          />
+        </Card>
+      ) : (
+        <Card className="py-0">
+          {/* Below md the other columns fold into the first cell, so each row reads as a list item. */}
+          <Table>
+            <TableHeader className="max-md:sr-only">
+              <TableRow className="hover:bg-transparent">
+                <TableHead className="pl-4 md:w-[38%]">Name</TableHead>
+                <TableHead className="max-md:hidden">Role</TableHead>
+                <TableHead className="max-md:hidden">Agent code</TableHead>
+                <TableHead className="max-md:hidden">Group</TableHead>
+                <TableHead className="max-md:hidden">Status</TableHead>
+                <TableHead className="w-px"><span className="sr-only">Actions</span></TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {filteredUsers.map(user => {
+                const inactive = isInactive(user);
+                const group = groupText(user);
+                return (
+                  <TableRow key={user.id}>
+                    <TableCell className="py-3 pl-4 whitespace-normal">
+                      <div className="flex items-start gap-3 md:items-center">
+                        <PersonAvatar name={user.name} />
+                        <div className="min-w-0">
+                          <p className="font-medium wrap-anywhere">{user.name}</p>
+                          <p className="wrap-anywhere text-muted-foreground">{user.email}</p>
+                          <p className="mt-1 text-xs text-muted-foreground md:hidden">
+                            {[getRoleLabel(user.role), user.agent_code, group].filter(Boolean).join(' · ')}
+                          </p>
+                          {inactive && <Badge variant="secondary" className="mt-1.5 md:hidden">Inactive</Badge>}
+                        </div>
                       </div>
-                  )}
-
-                  <div className="bg-blue-50 p-3 rounded-lg border border-blue-100 text-xs text-blue-700">
-                      <strong>Note:</strong> Group assignment, Trainer assignment, and Member management are now handled centrally in the <strong>Group Management</strong> page. To make someone a group leader, add them as an agent, then choose them as the leader there.
-                  </div>
-
-                  {saveError && (
-                      <div role="alert" className="bg-red-50 text-red-700 p-3 rounded-lg border border-red-200 text-sm">{saveError}</div>
-                  )}
-
-                  <div className="flex justify-end pt-4">
-                     <button 
-                        onClick={handleSaveUser}
-                        className="bg-blue-600 text-white px-6 py-2 rounded-lg font-bold hover:bg-blue-700"
-                     >
-                        Save User
-                     </button>
-                  </div>
-               </div>
-            </div>
-         </div>
+                    </TableCell>
+                    <TableCell className="max-md:hidden">{getRoleLabel(user.role)}</TableCell>
+                    <TableCell className="tabular-nums max-md:hidden">{user.agent_code || <span className="text-muted-foreground">–</span>}</TableCell>
+                    <TableCell className="whitespace-normal max-md:hidden">{group || <span className="text-muted-foreground">–</span>}</TableCell>
+                    <TableCell className="max-md:hidden">{inactive ? <Badge variant="secondary">Inactive</Badge> : <Badge variant="success">Active</Badge>}</TableCell>
+                    <TableCell className="pr-3 text-right align-top md:align-middle">
+                      <UserMenu
+                        user={user}
+                        isSelf={user.id === currentUser?.id}
+                        onEdit={() => openForm(user)}
+                        onDeactivate={() => handleDeactivate(user)}
+                        onReactivate={() => handleReactivate(user)}
+                        onDelete={() => handleDelete(user)}
+                      />
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </Card>
       )}
+
+      <Dialog open={formOpen} onOpenChange={setFormOpen}>
+        {/* Only its own buttons close the form, so a stray click or key can't throw away typed text. */}
+        <DialogContent
+          className="sm:max-w-lg"
+          onInteractOutside={e => e.preventDefault()}
+          onEscapeKeyDown={e => e.preventDefault()}
+          // Radix gives focus back to a DialogTrigger only, and this dialog opens without one.
+          onOpenAutoFocus={() => { opener.current = document.activeElement as HTMLElement | null; }}
+          onCloseAutoFocus={e => { e.preventDefault(); opener.current?.focus(); }}
+        >
+          <UserForm user={formUser} onSaved={() => { setFormOpen(false); fetchData(); }} />
+        </DialogContent>
+      </Dialog>
     </div>
   );
+};
+
+// Returning null here, before any hooks, is safe because UserManagement owns all of them.
+const AdminUsers: React.FC = () => {
+  const { currentUser } = useAuth();
+  if (!currentUser || currentUser.role !== UserRole.ADMIN) return null;
+  return <UserManagement />;
 };
 
 export default AdminUsers;

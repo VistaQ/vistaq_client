@@ -1,15 +1,69 @@
-
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
+import { Check, Lock, MessageCircle, Plus, Trash2, TriangleAlert, Undo2, X } from 'lucide-react';
 import { Prospect, ProspectStage, UserRole, ProspectProduct } from '../types';
-import { CheckCircle, Clock, XCircle, ChevronRight, Lock, MessageCircle, DollarSign, Save, Trash2, ShieldCheck, Undo2, Eye, MapPin, AlertTriangle, Calendar, Check, PauseCircle, Plus, MinusCircle } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
 import { useCalendarConflicts, checkConflict } from '../hooks/useCalendarConflicts';
+import { formatRM } from '../utils/format';
+import { cn } from '@/lib/utils';
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@/components/ui/input-group';
+import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from '@/components/ui/native-select';
+import { Spinner } from '@/components/ui/spinner';
+import { confirm } from '@/components/app/confirm';
+import { LoadError } from '@/components/app/states';
 
 interface Props {
   prospect: Prospect | Partial<Prospect>;
   onClose: () => void;
+  /** Set when the full record didn't load and `prospect` is the copy from the list. */
+  loadError?: string | null;
 }
+
+type StepId = 'basic' | 'appointment' | 'meeting' | 'outcome';
+type StepState = 'done' | 'current' | 'locked';
+type FormErrors = { prospect_name?: string; prospect_phone?: string; prospect_email?: string };
+
+const STANDARD_REASONS = ['Unable to afford', 'Unable to decide', 'Due to Health / Occupation', 'Needs more time'];
+
+const PRODUCT_OPTIONS = [
+  { label: 'Guaranteed Acceptance Plan', options: ['Takaful Al-Shams', 'Takaful Mumtaz', 'Takaful SureCover'] },
+  { label: 'Investment-Linked Plan', options: ['Takaful Single Invest', 'Takaful ProInvest'] },
+  { label: 'Ordinary Family Takaful Plan', options: ['Takaful Term80', 'Takaful ProEssential', 'Takaful Family Hero', 'Takaful ProSecure', 'Executive20', 'Takaful ProAspire'] },
+  { label: 'Personal Accident & Critical Illness Plan', options: ['PATINA2016', 'CancerCare'] },
+  { label: 'Other Plans', options: ['Medical Card', 'Term Plan'] }
+];
+
+const APPOINTMENT_STATUSES = [
+  { value: 'not_done', label: 'Not done' },
+  { value: 'scheduled', label: 'Scheduled' },
+  { value: 'rescheduled', label: 'Rescheduled' },
+  { value: 'done', label: 'Completed' },
+  { value: 'kiv', label: 'KIV' },
+  { value: 'declined', label: 'Declined' },
+];
+
+const MEETING_PARTS = [
+  { key: 'social', label: 'Social' },
+  { key: 'factFind', label: 'Fact find' },
+  { key: 'presentation', label: 'Presentation' },
+] as const;
+
+const OUTCOMES = {
+  successful: { label: 'Successful', tone: 'bg-success-soft text-success' },
+  unsuccessful: { label: 'Non-successful', tone: 'bg-destructive-soft text-destructive' },
+  kiv: { label: 'KIV', tone: 'bg-warning-soft text-warning' },
+};
+
+const CONFLICT_LABEL: Record<string, string> = { coaching: 'a coaching session', event: 'an event' };
+
+/** Whole ringgit, with sen only when there are some. */
+const money = (v: number) => formatRM(v, Number.isInteger(v) ? 0 : 2);
 
 const toLocalDateString = (date: Date): string => {
   if (isNaN(date.getTime())) return '';
@@ -25,13 +79,74 @@ const toLocalISOString = (date: Date): string => {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 };
 
-const ProspectCard: React.FC<Props> = ({ prospect, onClose }) => {
+const formatDay = (date: string) =>
+  new Date(`${date}T00:00`).toLocaleDateString('en-MY', { day: 'numeric', month: 'short', year: 'numeric' });
+
+const STATE_WORD: Record<StepState, { word: string; className: string }> = {
+  done: { word: 'Done', className: 'text-success' },
+  current: { word: 'Current', className: 'text-primary' },
+  locked: { word: 'Locked', className: 'text-muted-foreground' },
+};
+
+/** One stage of the sale. A locked step says what unlocks it and only opens when it already holds something to read. */
+const Step: React.FC<{
+  id: StepId;
+  title: string;
+  state: StepState;
+  note: React.ReactNode;
+  /** The note sums the step up while it is closed. Set this when it also helps with the step open. */
+  keepNote?: boolean;
+  readable?: boolean;
+  children: React.ReactNode;
+}> = ({ id, title, state, note, keepNote, readable, children }) => {
+  const { word, className } = STATE_WORD[state];
+  const heading = (
+    <span className="flex min-w-0 flex-1 items-start gap-3" aria-current={state === 'current' ? 'step' : undefined}>
+      <span aria-hidden className={cn('mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full', state === 'done' && 'bg-success-soft text-success', state === 'current' && 'border-2 border-primary', state === 'locked' && 'text-muted-foreground')}>
+        {state === 'done' && <Check className="size-3.5" />}
+        {state === 'current' && <span className="size-2 rounded-full bg-primary" />}
+        {state === 'locked' && <Lock className="size-4" />}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex items-baseline justify-between gap-3">
+          <span className={cn('text-base leading-6 font-semibold', state === 'locked' && 'text-muted-foreground')}>{title}</span>
+          <span className={cn('text-xs font-medium', className)}>{word}</span>
+        </span>
+        <span className={cn('block text-sm font-normal break-words text-muted-foreground', state !== 'locked' && !keepNote && 'group-aria-expanded/accordion-trigger:hidden')}>{note}</span>
+      </span>
+    </span>
+  );
+
+  return (
+    <AccordionItem value={id}>
+      {state === 'locked' && !readable ? (
+        <h3 className="flex px-1 py-4 pr-7">{heading}</h3>
+      ) : (
+        <>
+          <AccordionTrigger className="gap-2 px-1 py-4 hover:no-underline [&>svg]:mt-1">{heading}</AccordionTrigger>
+          {/* Height follows the content, because warnings and products come and go while a step is open. */}
+          <AccordionContent className="h-auto px-1 pb-6 sm:pl-9 [&_p:not(:last-child)]:mb-0">
+            <fieldset disabled={state === 'locked'} className="flex min-w-0 flex-col gap-5">{children}</fieldset>
+          </AccordionContent>
+        </>
+      )}
+    </AccordionItem>
+  );
+};
+
+/** What people who can only view see in place of a form control. */
+const Detail: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
+  <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-3">
+    <dt className="text-muted-foreground">{label}</dt>
+    <dd className="break-words">{children}</dd>
+  </div>
+);
+
+const ProspectCard: React.FC<Props> = ({ prospect, onClose, loadError }) => {
   const { updateProspect, addProspect, deleteProspect } = useData();
   const { currentUser, showNotification } = useAuth();
   const { occupiedSlots } = useCalendarConflicts();
   const [formData, setFormData] = useState<Partial<Prospect>>(prospect);
-
-  const dateInputRef = useRef<HTMLInputElement>(null);
 
   const todayStr = toLocalDateString(new Date());
   const [dateInput, setDateInput] = useState(todayStr);
@@ -44,21 +159,12 @@ const ProspectCard: React.FC<Props> = ({ prospect, onClose }) => {
 
   const [productRows, setProductRows] = useState<ProspectProduct[]>([]);
 
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-
-  const [errors, setErrors] = useState<{ prospect_name?: string, prospect_phone?: string, prospect_email?: string }>({});
+  const [errors, setErrors] = useState<FormErrors>({});
+  const [timeNote, setTimeNote] = useState('');
+  const [outcomeError, setOutcomeError] = useState<'amount' | 'product' | null>(null);
+  const [reasonMissing, setReasonMissing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [appointmentConflict, setAppointmentConflict] = useState<{ has: boolean; with: string; type: string }>({ has: false, with: '', type: '' });
-
-  const STANDARD_REASONS = ['Unable to afford', 'Unable to decide', 'Due to Health / Occupation', 'Needs more time'];
-
-  const PRODUCT_OPTIONS = [
-    { label: 'Guaranteed Acceptance Plan', options: ['Takaful Al-Shams', 'Takaful Mumtaz', 'Takaful SureCover'] },
-    { label: 'Investment-Linked Plan', options: ['Takaful Single Invest', 'Takaful ProInvest'] },
-    { label: 'Ordinary Family Takaful Plan', options: ['Takaful Term80', 'Takaful ProEssential', 'Takaful Family Hero', 'Takaful ProSecure', 'Executive20', 'Takaful ProAspire'] },
-    { label: 'Personal Accident & Critical Illness Plan', options: ['PATINA2016', 'CancerCare'] },
-    { label: 'Other Plans', options: ['Medical Card', 'Term Plan'] }
-  ];
 
   useEffect(() => {
     if (prospect.appointment_date) {
@@ -157,6 +263,7 @@ const ProspectCard: React.FC<Props> = ({ prospect, onClose }) => {
           products_sold: productRows,
         });
         setFormData(newProspect);
+        setOpenSteps(['appointment']);
       } catch {
         showNotification('Error', 'Failed to create prospect. Please try again.', 'error');
       } finally {
@@ -167,12 +274,17 @@ const ProspectCard: React.FC<Props> = ({ prospect, onClose }) => {
 
   const handleDelete = async () => {
     if (!canDelete || !formData.id) return;
+    const ok = await confirm({
+      title: 'Delete prospect?',
+      description: <><span className="font-medium break-words text-foreground">{formData.prospect_name}</span> will be deleted. This can't be undone.</>,
+      action: 'Delete prospect',
+      destructive: true,
+    });
+    if (!ok) return;
     try {
       await deleteProspect(formData.id);
-      setShowDeleteConfirm(false);
       onClose();
     } catch {
-      setShowDeleteConfirm(false);
       showNotification('Error', 'Failed to delete prospect. Please try again.', 'error');
     }
   };
@@ -182,16 +294,14 @@ const ProspectCard: React.FC<Props> = ({ prospect, onClose }) => {
       onClose();
       return;
     }
+    if (isSubmitting) return;
 
     // Appointment conflict is informational only — does not block save
 
     // Validate: non-successful outcome requires a reason
     if (formData.sales_outcome === 'unsuccessful' && !formData.unsuccessful_reason?.trim()) {
-      showNotification(
-        'Reason Required',
-        'Please select a reason for the non-successful outcome. This helps track why a sale didn\'t go through and improves future planning.',
-        'error'
-      );
+      setReasonMissing(true);
+      setOpenSteps(prev => prev.includes('outcome') ? prev : [...prev, 'outcome']);
       return;
     }
 
@@ -221,20 +331,23 @@ const ProspectCard: React.FC<Props> = ({ prospect, onClose }) => {
         payload.appointmentDate = dateInput; // YYYY-MM-DD
       }
 
+      setIsSubmitting(true);
       try {
         await updateProspect(formData.id, payload);
       } catch {
         showNotification('Error', 'Failed to save changes. Please try again.', 'error');
         return;
+      } finally {
+        setIsSubmitting(false);
       }
     }
 
     onClose();
   };
 
-  // Validation
-  const validateStep1 = (): boolean => {
-    const newErrors: any = {};
+  // Validation. Leaving one field reports on that field only, not on the ones still to be filled in.
+  const validateStep1 = (only?: keyof FormErrors): boolean => {
+    const newErrors: FormErrors = {};
     if (!formData.prospect_name) newErrors.prospect_name = "Name is required";
     else if (/\d/.test(formData.prospect_name)) newErrors.prospect_name = "Name cannot contain numbers";
 
@@ -245,7 +358,11 @@ const ProspectCard: React.FC<Props> = ({ prospect, onClose }) => {
       newErrors.prospect_email = "Invalid email format";
     }
 
-    setErrors(newErrors);
+    if (only) {
+      setErrors(({ [only]: _old, ...others }) => newErrors[only] ? { ...others, [only]: newErrors[only] } : others);
+    } else {
+      setErrors(newErrors);
+    }
     return Object.keys(newErrors).length === 0;
   };
 
@@ -253,9 +370,8 @@ const ProspectCard: React.FC<Props> = ({ prospect, onClose }) => {
   const isStep1Complete = !!formData.id && !!formData.prospect_name && !!formData.prospect_phone && Object.keys(errors).length === 0;
   const isStep2Unlocked = isStep1Complete;
   const isStep3Unlocked = isStep1Complete && formData.appointment_status === 'done';
-  const MEETING_PARTS = ['social', 'factFind', 'presentation'] as const;
   const meetingParts: string[] = Array.isArray(formData.sales_parts_completed) ? formData.sales_parts_completed : [];
-  const allMeetingDone = MEETING_PARTS.every(p => meetingParts.includes(p));
+  const allMeetingDone = MEETING_PARTS.every(p => meetingParts.includes(p.key));
   const isStep4Unlocked = isStep3Unlocked && allMeetingDone;
   const isOutcomeDecided = !!formData.sales_outcome;
 
@@ -274,14 +390,16 @@ const ProspectCard: React.FC<Props> = ({ prospect, onClose }) => {
 
     if (outcome === 'successful') {
       if (totalAmount <= 0) {
-        alert("Total ACE Amount must be greater than 0 to mark as Successful.");
+        setOutcomeError('amount');
         return;
       }
       if (productRows.some(p => !p.productName)) {
-        alert("Please select a product for all entries.");
+        setOutcomeError('product');
         return;
       }
     }
+
+    setOutcomeError(null);
 
     // If not successful, we should zero out the ACE amounts so they are not captured/accumulated anywhere
     const finalProducts = outcome === 'successful' 
@@ -309,6 +427,7 @@ const ProspectCard: React.FC<Props> = ({ prospect, onClose }) => {
     });
     setFailReasonSelectValue('');
     setCustomFailReason('');
+    setReasonMissing(false);
   };
 
   const handleAddProduct = () => {
@@ -316,6 +435,7 @@ const ProspectCard: React.FC<Props> = ({ prospect, onClose }) => {
   };
 
   const handleRemoveProduct = (id: string) => {
+    setOutcomeError(null);
     if (productRows.length === 1) {
       setProductRows([{ id: Date.now().toString(), productName: '', amount: 0 }]);
     } else {
@@ -324,503 +444,443 @@ const ProspectCard: React.FC<Props> = ({ prospect, onClose }) => {
   };
 
   const handleProductChange = (id: string, field: 'productName' | 'amount', value: any) => {
+    setOutcomeError(null);
     setProductRows(prev => prev.map(p => {
       if (p.id === id) return { ...p, [field]: value };
       return p;
     }));
   };
 
-  const CardHeader = ({ number, title, isActive, isDone }: { number: number, title: string, isActive: boolean, isDone: boolean }) => (
-    <div className={`flex items-center p-4 border-b transition-colors ${isActive ? 'bg-blue-50 border-blue-200' : isDone ? 'bg-green-50 border-green-200' : 'bg-gray-50 opacity-70'}`}>
-      <div className={`w-8 h-8 rounded-full flex items-center justify-center mr-3 transition-colors ${isActive ? 'bg-blue-600 text-white' : isDone ? 'bg-green-600 text-white' : 'bg-gray-300 text-gray-500'}`}>
-        {isDone ? <CheckCircle className="w-5 h-5" /> : number}
-      </div>
-      <h3 className={`font-semibold ${isActive ? 'text-blue-900' : 'text-gray-800'}`}>{title}</h3>
-      {!isActive && !isDone && <Lock className="w-4 h-4 ml-auto text-gray-400" />}
+  const endFor = (start: string) => {
+    const [h, m] = start.split(':').map(Number);
+    return `${String((h + 1) % 24).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  };
+
+  const handleStartChange = (val: string) => {
+    // A time that has passed becomes the current time. The end moves with it, so it can't land before the start.
+    const passed = isDateToday && val < currentHm;
+    const start = passed ? currentHm : val;
+    setTimeNote(passed ? 'That time has passed, so the start was set to now.' : '');
+    setStartTimeInput(start);
+    if (start) setEndTimeInput(endFor(start));
+  };
+
+  const handleEndChange = (val: string) => {
+    if (!val) return;
+    if (val < startTimeInput) {
+      setTimeNote('The end time must be after the start time.');
+      return;
+    }
+    setTimeNote('');
+    setEndTimeInput(val);
+  };
+
+  // What each step shows under its title
+  const outcome = formData.sales_outcome ? OUTCOMES[formData.sales_outcome] : null;
+  const totalAce = productRows.reduce((sum, p) => sum + (p.amount || 0), 0);
+  const productNames = productRows.map(p => p.productName).filter(Boolean).join(', ');
+  const status = formData.appointment_status || 'not_done';
+  const statusLabel = APPOINTMENT_STATUSES.find(s => s.value === status)?.label ?? status;
+  const isBooked = status === 'scheduled' || status === 'rescheduled' || status === 'done';
+  const partsDone = MEETING_PARTS.filter(p => meetingParts.includes(p.key)).length;
+
+  const states: Record<StepId, StepState> = {
+    basic: isStep1Complete ? 'done' : 'current',
+    appointment: !isStep2Unlocked ? 'locked' : status === 'done' ? 'done' : 'current',
+    meeting: !isStep3Unlocked ? 'locked' : allMeetingDone ? 'done' : 'current',
+    outcome: !isStep4Unlocked ? 'locked' : isOutcomeDecided ? 'done' : 'current',
+  };
+  const whyLocked = (reason: string) => (isReadOnly ? 'Not reached yet' : reason);
+  const needsAppointment = 'Unlocks once the appointment status is Completed';
+  const notes: Record<StepId, string> = {
+    basic: isStep1Complete ? [`+60${phoneSuffix}`, formData.prospect_email].filter(Boolean).join(', ') : 'Name and phone number are required',
+    appointment: states.appointment === 'locked' ? whyLocked('Unlocks once the basic information is saved')
+      : isBooked && dateInput && (!isReadOnly || prospect.appointment_date) ? `${statusLabel}, ${formatDay(dateInput)} at ${startTimeInput}`
+      : statusLabel,
+    meeting: states.meeting === 'locked' ? whyLocked(needsAppointment) : `${partsDone} of ${MEETING_PARTS.length} parts done`,
+    outcome: states.outcome === 'locked' ? (outcome && isReadOnly ? outcome.label : whyLocked(allMeetingDone ? needsAppointment : 'Unlocks once all three meeting parts are ticked'))
+      : !outcome ? 'Not decided yet'
+      : formData.sales_outcome === 'successful' ? `${outcome.label}, ${money(totalAce)} ACE`
+      : outcome.label,
+  };
+
+  // The current step opens by itself. Steps already open stay open, so nothing closes while someone is using it.
+  const current: StepId = !isStep1Complete ? 'basic' : !isStep3Unlocked ? 'appointment' : !allMeetingDone ? 'meeting' : 'outcome';
+  const [openSteps, setOpenSteps] = useState<string[]>(isReadOnly ? ['basic', 'appointment', 'meeting', 'outcome'] : [current]);
+  useEffect(() => {
+    setOpenSteps(prev => prev.includes(current) ? prev : [...prev, current]);
+  }, [current]);
+
+  const description = isNew ? 'Save their contact details to start. Each step unlocks the next.'
+    : isReadOnly ? 'View only'
+    : isAdmin && !isOwner ? `You are editing this for the agent who owns it. Agent ID: ${formData.agent_id}`
+    : 'Changes are saved when you select Save and close.';
+
+  const whatsAppButton = (
+    <Button variant="outline" className="self-start" onClick={sendWhatsAppInvite} disabled={!phoneSuffix}>
+      <MessageCircle aria-hidden /> Send WhatsApp invite
+    </Button>
+  );
+
+  const outcomeNote = outcome && (
+    <div role="status" className={cn('rounded-lg px-4 py-3', outcome.tone)}>
+      {formData.sales_outcome === 'successful' && <><p className="font-semibold">Congratulations! You secured a sale of {money(totalAce)}.</p><p>Remember to ask for referrals.</p></>}
+      {formData.sales_outcome === 'unsuccessful' && <><p className="font-semibold">Non-successful</p><p>Every &ldquo;No&rdquo; brings you one step closer to a &ldquo;Yes&rdquo;. Keep pushing forward!</p></>}
+      {formData.sales_outcome === 'kiv' && <><p className="font-semibold">Kept in view</p><p>Patience is key. Schedule a follow-up or check in later to close this sale.</p></>}
     </div>
   );
 
+  const productList = formData.sales_outcome === 'successful' ? (
+    <ul className="flex flex-col divide-y">
+      {productRows.map(row => (
+        <li key={row.id} className="flex justify-between gap-4 py-2 first:pt-0 last:pb-0">
+          <span className="min-w-0 break-words">{row.productName || 'No product recorded'}</span>
+          <span className="font-medium whitespace-nowrap tabular-nums">{money(row.amount || 0)}</span>
+        </li>
+      ))}
+    </ul>
+  ) : <p>{productNames || 'No product recorded'}</p>;
+
   return (
-    <div className="fixed inset-0 !mt-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-label="Prospect details">
-      <div className="bg-white rounded-xl shadow-2xl w-full max-w-3xl flex flex-col h-[90vh] animate-in fade-in zoom-in duration-200 relative">
+    <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
+      {/* Only the buttons close it, so a stray tap or Escape can't lose what was typed. */}
+      <DialogContent
+        className="h-[42rem] sm:max-w-2xl"
+        onInteractOutside={e => e.preventDefault()}
+        onEscapeKeyDown={e => e.preventDefault()}
+        onOpenAutoFocus={e => { if (!isNew) { e.preventDefault(); (e.currentTarget as HTMLElement).focus(); } }}
+      >
+        <DialogHeader className="border-b">
+          <DialogTitle className="break-words">{isNew ? 'New prospect' : formData.prospect_name}</DialogTitle>
+          <DialogDescription className="break-words">{description}</DialogDescription>
+        </DialogHeader>
 
-        {showDeleteConfirm && (
-          <div className="absolute inset-0 z-[60] flex items-center justify-center bg-black/80 backdrop-blur-sm rounded-xl">
-            <div className="bg-white p-8 rounded-xl max-w-sm w-full text-center shadow-2xl border border-gray-200">
-              <div className="w-16 h-16 bg-red-100 text-red-600 rounded-full flex items-center justify-center mx-auto mb-4">
-                <AlertTriangle className="w-8 h-8" />
-              </div>
-              <h3 className="text-xl font-bold text-gray-900 mb-2">Delete Prospect?</h3>
-              <p className="text-gray-500 mb-6">Are you sure you want to delete <span className="font-bold text-gray-800">{formData.prospect_name}</span>? This action cannot be undone.</p>
-              <div className="flex space-x-3">
-                <button onClick={() => setShowDeleteConfirm(false)} className="flex-1 px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 font-medium">Cancel</button>
-                <button onClick={handleDelete} className="flex-1 px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 font-medium">Yes, Delete</button>
-              </div>
-            </div>
-          </div>
-        )}
+        <DialogBody className="px-4 py-0">
+          {loadError && (
+            <LoadError title="The latest details didn't load" className="mt-4">
+              {loadError} This is the copy from your list, so check it before you change anything.
+            </LoadError>
+          )}
 
-        <div className="flex justify-between items-center p-6 border-b sticky top-0 bg-white z-10 rounded-t-xl shadow-sm">
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-xl font-bold text-gray-800">{isNew ? 'New Prospect' : `Client Status : ${formData.prospect_name}`}</h2>
-              {isReadOnly && <span className="px-2 py-0.5 rounded bg-gray-100 text-gray-600 text-xs font-bold border border-gray-200 flex items-center"><Eye className="w-3 h-3 mr-1" /> View Only</span>}
-              {isAdmin && !isNew && !isOwner && (
-                <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-700 text-xs font-bold border border-amber-200 flex items-center gap-1">
-                  🛡️ Admin Edit
-                </span>
-              )}
-            </div>
-            {isAdmin && !isNew && !isOwner && formData.agent_id && (
-              <p className="text-xs text-amber-600 mt-0.5">Editing on behalf of agent · ID: {formData.agent_id}</p>
-            )}
-          </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 hover:bg-gray-100 p-2 rounded-full transition-colors">
-            <XCircle className="w-6 h-6" />
-          </button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-6 space-y-8 bg-gray-50/50">
-
-          {/* STEP 1: Basic Information */}
-          <div className="bg-white border rounded-xl overflow-hidden shadow-sm">
-            <CardHeader number={1} title="Basic Information" isActive={!isStep1Complete} isDone={isStep1Complete} />
-            <div className="p-6 space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div>
-                  <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Full Name</label>
-                  <input
-                    type="text"
-                    value={formData.prospect_name || ''}
-                    onChange={e => {
-                      const val = e.target.value;
-                      if (!/\d/.test(val)) handleSave({ prospect_name: val });
-                    }}
-                    onBlur={validateStep1}
-                    className={`block w-full bg-gray-50 border text-gray-900 rounded-lg p-2.5 text-sm ${errors.prospect_name ? 'border-red-500 focus:ring-red-500' : 'border-gray-300 focus-visible:ring-blue-500'}`}
-                    placeholder="Enter full name"
-                    disabled={isReadOnly}
-                  />
-                  {errors.prospect_name && <p className="text-xs text-red-500 mt-1">{errors.prospect_name}</p>}
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Phone Number</label>
-                  <div className="flex">
-                    <span className="inline-flex items-center px-3 text-sm text-gray-900 bg-gray-200 border border-r-0 border-gray-300 rounded-l-md font-bold">+60</span>
-                    <input
-                      type="tel"
-                      value={phoneSuffix}
+          <Accordion type="multiple" value={openSteps} onValueChange={setOpenSteps}>
+            <Step id="basic" title="Basic information" state={states.basic} note={notes.basic} keepNote={!isStep1Complete}>
+              {isReadOnly ? (
+                <dl className="flex flex-col gap-2">
+                  <Detail label="Phone">{phoneSuffix ? `+60${phoneSuffix}` : 'Not given'}</Detail>
+                  <Detail label="Email">{formData.prospect_email || 'Not given'}</Detail>
+                </dl>
+              ) : (
+                <>
+                  <Field data-invalid={!!errors.prospect_name}>
+                    <FieldLabel htmlFor="prospect-name">Full name</FieldLabel>
+                    <Input
+                      id="prospect-name"
+                      value={formData.prospect_name || ''}
                       onChange={e => {
-                        const val = e.target.value.replace(/\D/g, '');
-                        setPhoneSuffix(val);
+                        const val = e.target.value;
+                        if (!/\d/.test(val)) handleSave({ prospect_name: val });
                       }}
-                      onBlur={validateStep1}
-                      className={`rounded-none rounded-r-lg bg-gray-50 border text-gray-900 block flex-1 min-w-0 w-full text-sm p-2.5 ${errors.prospect_phone ? 'border-red-500 focus:ring-red-500' : 'border-gray-300 focus-visible:ring-blue-500'}`}
-                      placeholder="123456789"
-                      disabled={isReadOnly}
+                      onBlur={() => validateStep1('prospect_name')}
+                      autoComplete="off"
+                      aria-invalid={!!errors.prospect_name}
+                      aria-describedby={errors.prospect_name ? 'prospect-name-error' : undefined}
                     />
+                    <FieldError id="prospect-name-error">{errors.prospect_name}</FieldError>
+                  </Field>
+                  <div className="grid items-start gap-5 sm:grid-cols-2">
+                    <Field data-invalid={!!errors.prospect_phone}>
+                      <FieldLabel htmlFor="prospect-phone">Phone number</FieldLabel>
+                      <InputGroup>
+                        <InputGroupAddon><InputGroupText>+60</InputGroupText></InputGroupAddon>
+                        <InputGroupInput
+                          id="prospect-phone"
+                          type="tel"
+                          value={phoneSuffix}
+                          onChange={e => setPhoneSuffix(e.target.value.replace(/\D/g, ''))}
+                          onBlur={() => validateStep1('prospect_phone')}
+                          placeholder="123456789"
+                          autoComplete="off"
+                          aria-invalid={!!errors.prospect_phone}
+                          aria-describedby={errors.prospect_phone ? 'prospect-phone-error' : undefined}
+                        />
+                      </InputGroup>
+                      <FieldError id="prospect-phone-error">{errors.prospect_phone}</FieldError>
+                    </Field>
+                    <Field data-invalid={!!errors.prospect_email}>
+                      <FieldLabel htmlFor="prospect-email">Email address <span className="font-normal text-muted-foreground">(optional)</span></FieldLabel>
+                      <Input
+                        id="prospect-email"
+                        type="email"
+                        value={formData.prospect_email || ''}
+                        onChange={e => handleSave({ prospect_email: e.target.value })}
+                        onBlur={() => validateStep1('prospect_email')}
+                        placeholder="client@email.com"
+                        autoComplete="off"
+                        aria-invalid={!!errors.prospect_email}
+                        aria-describedby={errors.prospect_email ? 'prospect-email-error' : undefined}
+                      />
+                      <FieldError id="prospect-email-error">{errors.prospect_email}</FieldError>
+                    </Field>
                   </div>
-                  {errors.prospect_phone && <p className="text-xs text-red-500 mt-1">{errors.prospect_phone}</p>}
-                </div>
-                <div className="md:col-span-2">
-                  <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Email Address</label>
-                  <input
-                    type="email"
-                    value={formData.prospect_email || ''}
-                    onChange={e => handleSave({ prospect_email: e.target.value })}
-                    onBlur={validateStep1}
-                    className={`block w-full bg-gray-50 border text-gray-900 rounded-lg p-2.5 text-sm ${errors.prospect_email ? 'border-red-500 focus:ring-red-500' : 'border-gray-300 focus-visible:ring-blue-500'}`}
-                    placeholder="client@email.com"
-                    disabled={isReadOnly}
-                  />
-                  {errors.prospect_email && <p className="text-xs text-red-500 mt-1">{errors.prospect_email}</p>}
-                </div>
-              </div>
-
-              {isNew && !isReadOnly && (
-                <div className="flex justify-end pt-2 mt-4 border-t">
-                  <button onClick={handleCreate} disabled={isSubmitting} className="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 font-medium shadow-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
-                    {isSubmitting ? 'Creating...' : 'Confirm & Start Workflow'}
-                  </button>
-                </div>
+                </>
               )}
-            </div>
-          </div>
+            </Step>
 
-          {/* STEP 2 + 3: Appointment Details & Sales Meeting */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className={`bg-white border rounded-xl overflow-hidden shadow-sm transition-all ${!isStep2Unlocked ? 'opacity-60 pointer-events-none grayscale' : ''}`}>
-              <CardHeader
-                number={2}
-                title="Appointment Details"
-                isActive={isStep2Unlocked && formData.appointment_status !== 'done'}
-                isDone={formData.appointment_status === 'done'}
-              />
-              <div className="p-5 space-y-4">
-                <div>
-                  <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Date</label>
-                  <div className="relative">
-                    <input
-                      ref={dateInputRef}
-                      type="date"
-                      min={todayStr}
-                      value={dateInput}
-                      onChange={e => setDateInput(e.target.value)}
-                      onClick={() => (dateInputRef.current as any)?.showPicker?.()}
-                      className="block w-full pl-10 bg-gray-50 hover:bg-blue-50 border border-gray-300 hover:border-blue-400 text-black rounded-lg p-2.5 text-sm focus:ring-blue-600 focus:border-blue-600 cursor-pointer transition-colors accent-blue-600"
-                      disabled={isReadOnly}
-                    />
-                    <Calendar onClick={() => (dateInputRef.current as any)?.showPicker?.()} className="absolute left-3 top-2.5 text-blue-600 w-4 h-4 cursor-pointer hover:text-blue-800" />
+            <Step id="appointment" title="Appointment" state={states.appointment} note={notes.appointment}>
+              {isReadOnly ? (
+                <dl className="flex flex-col gap-2">
+                  <Detail label="Status">{statusLabel}</Detail>
+                  <Detail label="Date">{prospect.appointment_date && dateInput ? formatDay(dateInput) : 'Not set'}</Detail>
+                  <Detail label="Time">{prospect.appointment_start_time ? [prospect.appointment_start_time, prospect.appointment_end_time].filter(Boolean).join(' to ') : 'Not set'}</Detail>
+                  <Detail label="Location">{formData.appointment_location || 'Not set'}</Detail>
+                </dl>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 items-start gap-x-3 gap-y-5 sm:grid-cols-4">
+                    <Field className="col-span-2">
+                      <FieldLabel htmlFor="appointment-date">Date</FieldLabel>
+                      <Input
+                        id="appointment-date"
+                        type="date"
+                        min={todayStr}
+                        value={dateInput}
+                        onChange={e => { setTimeNote(''); setDateInput(e.target.value); }}
+                        onClick={e => (e.currentTarget as any).showPicker?.()}
+                      />
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="appointment-start">Start</FieldLabel>
+                      <Input
+                        id="appointment-start"
+                        type="time"
+                        min={isDateToday ? currentHm : undefined}
+                        value={startTimeInput}
+                        onChange={e => handleStartChange(e.target.value)}
+                        aria-describedby={timeNote ? 'appointment-time-note' : undefined}
+                      />
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="appointment-end">End</FieldLabel>
+                      <Input
+                        id="appointment-end"
+                        type="time"
+                        min={startTimeInput}
+                        value={endTimeInput}
+                        onChange={e => handleEndChange(e.target.value)}
+                        aria-describedby={timeNote ? 'appointment-time-note' : undefined}
+                      />
+                    </Field>
+                    <FieldError id="appointment-time-note" className="col-span-full -mt-3">{timeNote}</FieldError>
                   </div>
-                </div>
 
-                {/* Conflict Warning */}
-                {appointmentConflict.has && (
-                  <div className="flex items-start gap-2 p-3 bg-amber-50 border border-amber-300 rounded-lg">
-                    <AlertTriangle className="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5" />
-                    <div className="text-sm text-amber-800">
-                      <p className="font-bold">Time Overlap</p>
-                      <p>You already have <span className="font-semibold capitalize">{appointmentConflict.type === 'coaching' ? 'a Coaching Session' : appointmentConflict.type === 'event' ? 'an Event' : 'an Appointment'}</span> — <span className="font-semibold">&ldquo;{appointmentConflict.with}&rdquo;</span> — at this time. You can still save with this time slot.
+                  {appointmentConflict.has && (
+                    <div role="status" className="flex items-start gap-2 rounded-lg bg-warning-soft px-3 py-2.5 text-warning">
+                      <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+                      <p className="min-w-0 break-words">
+                        <span className="font-semibold">Time overlap.</span> You already have {CONFLICT_LABEL[appointmentConflict.type] ?? 'an appointment'} then: &ldquo;{appointmentConflict.with.replace(/^Appt: /, '')}&rdquo;. You can still save this time.
                       </p>
                     </div>
-                  </div>
-                )}
+                  )}
 
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Start</label>
-                    <input
-                      type="time"
-                      min={isDateToday ? currentHm : undefined}
-                      value={startTimeInput}
-                      onChange={e => {
-                        const val = e.target.value;
-                        if (isDateToday && val < currentHm) {
-                          alert("Cannot select a time in the past.");
-                          setStartTimeInput(currentHm);
-                          return;
-                        }
-                        setStartTimeInput(val);
-                        const [h, m] = val.split(':').map(Number);
-                        const endH = String((h + 1) % 24).padStart(2, '0');
-                        setEndTimeInput(`${endH}:${String(m).padStart(2, '0')}`);
-                      }}
-                      className="block w-full bg-gray-50 hover:bg-blue-50 border border-gray-300 hover:border-blue-400 text-black rounded-lg p-2.5 text-sm focus:ring-blue-600 focus:border-blue-600 cursor-pointer transition-colors accent-blue-600"
-                      disabled={isReadOnly}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-gray-500 uppercase mb-1">End</label>
-                    <input
-                      type="time"
-                      min={startTimeInput}
-                      value={endTimeInput}
-                      onChange={e => {
-                        const val = e.target.value;
-                        if (val < startTimeInput) return;
-                        setEndTimeInput(val);
-                      }}
-                      className="block w-full bg-gray-50 hover:bg-blue-50 border border-gray-300 hover:border-blue-400 text-black rounded-lg p-2.5 text-sm focus:ring-blue-600 focus:border-blue-600 cursor-pointer transition-colors accent-blue-600"
-                      disabled={isReadOnly}
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Location</label>
-                  <div className="relative">
-                    <MapPin className="absolute left-3 top-2.5 text-gray-400 w-4 h-4" />
-                    <input
-                      type="text"
+                  <Field>
+                    <FieldLabel htmlFor="appointment-location">Location</FieldLabel>
+                    <Input
+                      id="appointment-location"
                       value={formData.appointment_location || ''}
                       onChange={e => handleSave({ appointment_location: e.target.value })}
                       placeholder="e.g. Starbucks KLCC"
-                      className="block w-full pl-10 bg-gray-50 border border-gray-300 text-gray-900 rounded-lg p-2.5 text-sm focus-visible:ring-blue-500 focus-visible:border-blue-500"
-                      disabled={isReadOnly}
                     />
-                  </div>
-                </div>
+                  </Field>
 
-                <div>
-                  <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Status</label>
-                  <select
-                    value={formData.appointment_status || 'not_done'}
-                    onChange={e => handleSave({ appointment_status: e.target.value as any })}
-                    className="block w-full bg-gray-50 border border-gray-300 text-gray-900 rounded-lg p-2.5 text-sm focus-visible:ring-blue-500 focus-visible:border-blue-500"
-                    disabled={isReadOnly}
-                  >
-                    <option value="not_done">Not done (Default)</option>
-                    <option value="scheduled">Scheduled</option>
-                    <option value="rescheduled">Rescheduled</option>
-                    <option value="done">Completed</option>
-                    <option value="kiv">KIV</option>
-                    <option value="declined">Declined</option>
-                  </select>
-                  <p className="text-xs text-gray-400 mt-1">Set to <strong>Completed</strong> to unlock Sales Outcome.</p>
-                </div>
-
-                <button
-                  onClick={sendWhatsAppInvite}
-                  className="w-full mt-2 bg-green-50 text-green-700 border border-green-200 hover:bg-green-100 font-medium py-2 px-4 rounded-lg flex items-center justify-center transition-colors text-sm"
-                >
-                  <MessageCircle className="w-4 h-4 mr-2" />
-                  Send WhatsApp Invite
-                </button>
-              </div>
-            </div>
-
-            {/* STEP 3: Sales Meeting */}
-            <div className={`bg-white border rounded-xl overflow-hidden shadow-sm transition-all ${!isStep3Unlocked ? 'opacity-60 pointer-events-none grayscale' : ''}`}>
-              <CardHeader
-                number={3}
-                title="Sales Meeting"
-                isActive={isStep3Unlocked && !allMeetingDone}
-                isDone={allMeetingDone}
-              />
-              <div className="p-5 space-y-3">
-                <p className="text-xs text-gray-500">Tick each part as it is completed. Sales Outcome unlocks once all three are done.</p>
-                {[
-                  { key: 'social', label: 'Social' },
-                  { key: 'factFind', label: 'Fact Find' },
-                  { key: 'presentation', label: 'Presentation' },
-                ].map(({ key, label }) => {
-                  const checked = meetingParts.includes(key);
-                  return (
-                    <label key={key} className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${checked ? 'bg-green-50 border-green-200' : 'bg-gray-50 border-gray-200 hover:bg-blue-50 hover:border-blue-200'} ${isReadOnly ? 'pointer-events-none' : ''}`}>
-                      <input
-                        type="checkbox"
-                        className="w-4 h-4 accent-blue-600"
-                        checked={checked}
-                        disabled={isReadOnly}
-                        onChange={() => {
-                          const next = checked
-                            ? meetingParts.filter(p => p !== key)
-                            : [...meetingParts, key];
-                          handleSave({ sales_parts_completed: next as ('social' | 'factFind' | 'presentation')[] });
-                        }}
-                      />
-                      <span className={`font-medium text-sm ${checked ? 'text-green-700 line-through' : 'text-gray-700'}`}>{label}</span>
-                      {checked && <CheckCircle className="w-4 h-4 text-green-500 ml-auto" />}
-                    </label>
-                  );
-                })}
-              </div>
-            </div>
-          </div>{/* end grid */}
-
-          {/* STEP 4: Sales Outcome */}
-          <div className={`bg-white border rounded-xl overflow-hidden shadow-sm transition-all ${!isStep4Unlocked ? 'opacity-60 pointer-events-none grayscale' : ''}`}>
-            <CardHeader
-              number={4}
-              title="Sales Outcome"
-              isActive={isStep4Unlocked && !isOutcomeDecided}
-              isDone={isOutcomeDecided}
-            />
-            <div className="p-6 space-y-5">
-
-              <div className="flex justify-between items-end">
-                <label className="block text-xs font-bold text-gray-500 uppercase">Products Proposed</label>
-                {!isReadOnly && !isOutcomeDecided && (
-                  <button onClick={handleAddProduct} className="flex items-center text-xs font-bold text-blue-600 hover:text-blue-800 hover:bg-blue-50 px-2 py-1 rounded transition-colors">
-                    <Plus className="w-3 h-3 mr-1" /> ADD PRODUCT
-                  </button>
-                )}
-              </div>
-
-              <div className="space-y-3">
-                {productRows.map((row, index) => (
-                  <div key={row.id} className="grid grid-cols-12 gap-3 items-end p-3 bg-gray-50 rounded-lg border border-gray-200">
-                    <div className="col-span-7">
-                      <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">Product {index + 1}</label>
-                      <select
-                        value={row.productName || ''}
-                        onChange={e => handleProductChange(row.id, 'productName', e.target.value)}
-                        className="block w-full bg-white border border-gray-300 text-gray-900 rounded-md p-2 text-sm focus-visible:ring-blue-500 focus-visible:border-blue-500"
-                        disabled={isReadOnly || isOutcomeDecided}
-                      >
-                        <option value="">Select Product...</option>
-                        {row.productName && !PRODUCT_OPTIONS.flatMap(g => g.options).includes(row.productName) && (
-                          <option value={row.productName}>{row.productName}</option>
-                        )}
-                        {PRODUCT_OPTIONS.map(grp => (
-                          <optgroup key={grp.label} label={grp.label}>
-                            {grp.options.map(opt => <option key={opt} value={opt}>{opt}</option>)}
-                          </optgroup>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="col-span-4">
-                      <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1">ACE Amount (MYR)</label>
-                      <div className="relative">
-                        <span className="absolute left-2 top-1/2 -translate-y-1/2 text-gray-400 font-bold text-xs">RM</span>
-                        <input
-                          type="number"
-                          value={row.amount || ''}
-                          onChange={e => handleProductChange(row.id, 'amount', Number(e.target.value))}
-                          className="block w-full pl-8 bg-white border border-gray-300 text-gray-900 rounded-md p-2 text-sm focus-visible:ring-blue-500 focus-visible:border-blue-500"
-                          placeholder="0"
-                          disabled={isReadOnly || isOutcomeDecided}
-                        />
-                      </div>
-                    </div>
-                    <div className="col-span-1 flex justify-center pb-2">
-                      {!isReadOnly && !isOutcomeDecided && productRows.length > 1 && (
-                        <button onClick={() => handleRemoveProduct(row.id)} className="text-red-400 hover:text-red-600 transition-colors">
-                          <MinusCircle className="w-5 h-5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="flex justify-end items-center pt-2 border-t border-gray-100">
-                <span className="text-sm text-gray-500 mr-4 font-medium">Total ACE Amount:</span>
-                <span className="text-xl font-bold text-gray-900">RM {productRows.reduce((sum, p) => sum + (p.amount || 0), 0).toLocaleString()}</span>
-              </div>
-
-              {!isOutcomeDecided && (
-                <div className="space-y-3 pt-4 border-t">
-                  <label className="block text-xs font-bold text-gray-500 uppercase">Outcome Selection</label>
-                  <div className="flex gap-3">
-                    <button onClick={() => handleOutcomeChange('kiv')} disabled={isReadOnly} className="flex-1 py-3 bg-yellow-50 text-yellow-700 border border-yellow-200 rounded-lg hover:bg-yellow-100 font-bold text-sm shadow-sm transition-transform active:scale-95">
-                      KIV
-                    </button>
-                    <button onClick={() => handleOutcomeChange('successful')} disabled={isReadOnly} className="flex-1 py-3 bg-green-50 text-green-700 border border-green-200 rounded-lg hover:bg-green-600 hover:text-white hover:border-green-600 font-bold text-sm shadow-sm transition-all active:scale-95 flex items-center justify-center">
-                      <CheckCircle className="w-4 h-4 mr-2" /> Successful
-                    </button>
-                    <button onClick={() => handleOutcomeChange('unsuccessful')} disabled={isReadOnly} className="flex-1 py-3 bg-red-50 text-red-700 border border-red-200 rounded-lg hover:bg-red-100 font-bold text-sm shadow-sm transition-transform active:scale-95">
-                      Non-Successful
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {formData.sales_outcome === 'unsuccessful' && (
-                <div className="animate-in fade-in slide-in-from-top-2 space-y-2">
-                  <div className="bg-red-50 p-4 rounded-lg border border-red-200 space-y-3">
-                    <label className="block text-xs font-bold text-red-700 uppercase">Reason for Non-Successful</label>
-                    <select
-                      value={failReasonSelectValue}
-                      onChange={e => {
-                        const val = e.target.value;
-                        setFailReasonSelectValue(val);
-                        if (val === 'Others') {
-                          setCustomFailReason('');
-                          handleSave({ unsuccessful_reason: '' });
-                        } else {
-                          handleSave({ unsuccessful_reason: val });
-                        }
-                      }}
-                      disabled={isReadOnly}
-                      className="block w-full border-red-300 text-gray-900 bg-white rounded-lg p-2.5 text-sm focus:ring-red-500 focus:border-red-500 shadow-sm"
+                  <Field>
+                    <FieldLabel htmlFor="appointment-status">Status</FieldLabel>
+                    <NativeSelect
+                      id="appointment-status"
+                      value={status}
+                      onChange={e => handleSave({ appointment_status: e.target.value as any })}
+                      aria-describedby="appointment-status-hint"
                     >
-                      <option value="">Select Reason...</option>
-                      {STANDARD_REASONS.map(r => (
-                        <option key={r} value={r}>{r}</option>
-                      ))}
-                      <option value="Others">Others (Please state)</option>
-                    </select>
+                      {APPOINTMENT_STATUSES.map(s => <NativeSelectOption key={s.value} value={s.value}>{s.label}</NativeSelectOption>)}
+                    </NativeSelect>
+                    <FieldDescription id="appointment-status-hint">Set it to Completed to unlock the sales meeting.</FieldDescription>
+                  </Field>
+                </>
+              )}
+              {whatsAppButton}
+            </Step>
 
-                    {failReasonSelectValue === 'Others' && (
-                      <input
-                        type="text"
-                        value={customFailReason}
+            <Step id="meeting" title="Sales meeting" state={states.meeting} note={notes.meeting} keepNote={!isReadOnly} readable={partsDone > 0}>
+              {isReadOnly ? (
+                <dl className="flex flex-col gap-2">
+                  {MEETING_PARTS.map(p => <Detail key={p.key} label={p.label}>{meetingParts.includes(p.key) ? 'Done' : 'Not done'}</Detail>)}
+                </dl>
+              ) : (
+                <div role="group" aria-label="Meeting parts" className="-my-2 flex flex-col">
+                  {MEETING_PARTS.map(({ key, label }) => {
+                    const checked = meetingParts.includes(key);
+                    return (
+                      <div key={key} className="flex items-center gap-3">
+                        <Checkbox
+                          id={`meeting-${key}`}
+                          checked={checked}
+                          onCheckedChange={() => {
+                            const next = checked ? meetingParts.filter(p => p !== key) : [...meetingParts, key];
+                            handleSave({ sales_parts_completed: next as ('social' | 'factFind' | 'presentation')[] });
+                          }}
+                        />
+                        <label htmlFor={`meeting-${key}`} className="flex-1 cursor-pointer py-2.5 font-medium pointer-coarse:py-3">{label}</label>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </Step>
+
+            <Step id="outcome" title="Sales outcome" state={states.outcome} note={notes.outcome} readable={isOutcomeDecided}>
+              {isReadOnly ? (
+                <dl className="flex flex-col gap-2">
+                  <Detail label="Outcome">{outcome?.label ?? 'Not decided yet'}</Detail>
+                  {formData.sales_outcome === 'unsuccessful' && <Detail label="Reason">{formData.unsuccessful_reason || 'Not given'}</Detail>}
+                  <Detail label="Products">{productList}</Detail>
+                </dl>
+              ) : isOutcomeDecided ? (
+                <>
+                  {outcomeNote}
+                  {formData.sales_outcome === 'unsuccessful' && (
+                    <Field data-invalid={reasonMissing}>
+                      <FieldLabel htmlFor="fail-reason">Reason</FieldLabel>
+                      <NativeSelect
+                        id="fail-reason"
+                        value={failReasonSelectValue}
                         onChange={e => {
-                          setCustomFailReason(e.target.value);
-                          handleSave({ unsuccessful_reason: e.target.value });
+                          const val = e.target.value;
+                          setReasonMissing(false);
+                          setFailReasonSelectValue(val);
+                          if (val === 'Others') {
+                            setCustomFailReason('');
+                            handleSave({ unsuccessful_reason: '' });
+                          } else {
+                            handleSave({ unsuccessful_reason: val });
+                          }
                         }}
-                        placeholder="Please state reason..."
-                        className="block w-full border-red-300 text-gray-900 bg-white rounded-lg p-2.5 text-sm focus:ring-red-500 focus:border-red-500 shadow-sm"
-                        disabled={isReadOnly}
-                      />
-                    )}
-                  </div>
-
-                  {!isReadOnly && (
-                    <div className="flex justify-end">
-                      <button onClick={handleUndo} className="flex items-center text-sm text-gray-500 hover:text-gray-700 font-medium">
-                        <Undo2 className="w-4 h-4 mr-1" /> Undo / Change Status
-                      </button>
-                    </div>
+                        aria-invalid={reasonMissing}
+                        aria-describedby={reasonMissing ? 'fail-reason-error' : undefined}
+                      >
+                        <NativeSelectOption value="">Select a reason</NativeSelectOption>
+                        {STANDARD_REASONS.map(r => <NativeSelectOption key={r} value={r}>{r}</NativeSelectOption>)}
+                        <NativeSelectOption value="Others">Others (please state)</NativeSelectOption>
+                      </NativeSelect>
+                      {failReasonSelectValue === 'Others' && (
+                        <Input
+                          aria-label="Other reason"
+                          placeholder="State the reason"
+                          value={customFailReason}
+                          onChange={e => {
+                            setReasonMissing(false);
+                            setCustomFailReason(e.target.value);
+                            handleSave({ unsuccessful_reason: e.target.value });
+                          }}
+                          aria-invalid={reasonMissing}
+                          aria-describedby={reasonMissing ? 'fail-reason-error' : undefined}
+                        />
+                      )}
+                      <FieldError id="fail-reason-error">
+                        {reasonMissing && "Give a reason before you save. It shows why the sale didn't go through and helps future planning."}
+                      </FieldError>
+                    </Field>
                   )}
-                </div>
-              )}
-
-              {formData.sales_outcome === 'kiv' && !isReadOnly && (
-                <div className="flex justify-end">
-                  <button onClick={handleUndo} className="flex items-center text-sm text-gray-500 hover:text-gray-700 font-medium">
-                    <Undo2 className="w-4 h-4 mr-1" /> Change Status
-                  </button>
-                </div>
-              )}
-
-              {formData.sales_outcome === 'successful' && !isReadOnly && (
-                <div className="flex justify-end">
-                  <button onClick={handleUndo} className="flex items-center text-sm text-gray-500 hover:text-gray-700 font-medium">
-                    <Undo2 className="w-4 h-4 mr-1" /> Undo (Edit Sales Data)
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Result Screen */}
-          {isOutcomeDecided && (
-            <div className="animate-in fade-in zoom-in duration-300 pb-6">
-              {formData.sales_outcome === 'successful' && (
-                <div className="bg-gradient-to-br from-green-50 to-emerald-100 border border-green-200 rounded-xl p-8 text-center shadow-lg">
-                  <div className="w-20 h-20 bg-white rounded-full flex items-center justify-center mx-auto mb-4 shadow-sm animate-bounce">
-                    <DollarSign className="w-10 h-10 text-green-600" />
+                  <div className="flex flex-col gap-2">
+                    <h4 className="font-medium">Products proposed</h4>
+                    {productList}
                   </div>
-                  <h2 className="text-3xl font-extrabold text-green-800 mb-2">Congratulations!</h2>
-                  <p className="text-green-700 mb-2 font-medium">You have successfully secured a sale of <br /><span className="text-2xl font-bold">RM {productRows.reduce((sum, p) => sum + (p.amount || 0), 0).toLocaleString()}</span></p>
-                  <p className="text-sm font-semibold text-emerald-700 bg-emerald-100 border border-emerald-300 rounded-lg px-4 py-2 inline-block mb-4">🤝 Remember to ask for Referrals!</p>
-                  <p className="text-sm text-green-600">Click <strong>Save & Close</strong> below to save your changes.</p>
-                </div>
-              )}
-
-              {formData.sales_outcome === 'unsuccessful' && (
-                <div className="bg-gradient-to-br from-red-50 to-orange-50 border border-red-200 rounded-xl p-8 text-center shadow-lg">
-                  <div className="w-20 h-20 bg-white rounded-full flex items-center justify-center mx-auto mb-4 shadow-sm">
-                    <XCircle className="w-10 h-10 text-red-500" />
+                  <Button variant="outline" size="sm" className="self-start" onClick={handleUndo}><Undo2 aria-hidden /> Change outcome</Button>
+                </>
+              ) : (
+                <>
+                  <div role="group" aria-label="Products proposed" className="flex flex-col gap-4">
+                    {productRows.map((row, index) => {
+                      const n = productRows.length > 1 ? ` ${index + 1}` : '';
+                      return (
+                        <div key={row.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-x-2 gap-y-3 not-first:border-t not-first:pt-4 sm:grid-cols-[minmax(0,1fr)_11rem_auto] sm:not-first:border-0 sm:not-first:pt-0">
+                          <Field className="col-span-2 sm:col-span-1">
+                            <FieldLabel htmlFor={`product-${row.id}`}>Product{n}</FieldLabel>
+                            <NativeSelect
+                              id={`product-${row.id}`}
+                              value={row.productName || ''}
+                              onChange={e => handleProductChange(row.id!, 'productName', e.target.value)}
+                              aria-invalid={outcomeError === 'product' && !row.productName}
+                            >
+                              <NativeSelectOption value="">Select a product</NativeSelectOption>
+                              {row.productName && !PRODUCT_OPTIONS.flatMap(g => g.options).includes(row.productName) && (
+                                <NativeSelectOption value={row.productName}>{row.productName}</NativeSelectOption>
+                              )}
+                              {PRODUCT_OPTIONS.map(grp => (
+                                <NativeSelectOptGroup key={grp.label} label={grp.label}>
+                                  {grp.options.map(opt => <NativeSelectOption key={opt} value={opt}>{opt}</NativeSelectOption>)}
+                                </NativeSelectOptGroup>
+                              ))}
+                            </NativeSelect>
+                          </Field>
+                          <Field className={productRows.length > 1 ? undefined : 'col-span-2 sm:col-span-1'}>
+                            <FieldLabel htmlFor={`amount-${row.id}`}>ACE amount{n}</FieldLabel>
+                            <InputGroup>
+                              <InputGroupAddon><InputGroupText>RM</InputGroupText></InputGroupAddon>
+                              <InputGroupInput
+                                id={`amount-${row.id}`}
+                                type="number"
+                                inputMode="decimal"
+                                value={row.amount || ''}
+                                onChange={e => handleProductChange(row.id!, 'amount', Number(e.target.value))}
+                                placeholder="0"
+                                className="tabular-nums"
+                                aria-invalid={outcomeError === 'amount'}
+                              />
+                            </InputGroup>
+                          </Field>
+                          {productRows.length > 1 && (
+                            <Button variant="ghost" size="icon" aria-label={`Remove product ${index + 1}`} onClick={() => handleRemoveProduct(row.id!)}><X aria-hidden /></Button>
+                          )}
+                        </div>
+                      );
+                    })}
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <Button variant="outline" size="sm" onClick={handleAddProduct}><Plus aria-hidden /> Add product</Button>
+                      <p>Total ACE <span className="ml-1 text-base font-semibold tabular-nums">{money(totalAce)}</span></p>
+                    </div>
                   </div>
-                  <h2 className="text-2xl font-bold text-red-800 mb-2">Non-Successful</h2>
-                  <p className="text-red-600 italic mb-4">"Every 'No' brings you one step closer to a 'Yes'. Keep pushing forward!"</p>
-                  <p className="text-sm text-red-500">Click <strong>Save & Close</strong> below to save your changes.</p>
-                </div>
-              )}
 
-              {formData.sales_outcome === 'kiv' && (
-                <div className="bg-gradient-to-br from-amber-50 to-yellow-100 border border-amber-200 rounded-xl p-8 text-center shadow-lg">
-                  <div className="w-20 h-20 bg-white rounded-full flex items-center justify-center mx-auto mb-4 shadow-sm">
-                    <PauseCircle className="w-10 h-10 text-amber-500" />
+                  <div role="group" aria-labelledby="outcome-label" className="flex flex-col gap-2 border-t pt-5">
+                    <h4 id="outcome-label" className="font-medium">How did it end?</h4>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                      <Button variant="outline" className="max-sm:col-span-2" onClick={() => handleOutcomeChange('successful')}>Successful</Button>
+                      <Button variant="outline" onClick={() => handleOutcomeChange('kiv')}>KIV</Button>
+                      <Button variant="outline" onClick={() => handleOutcomeChange('unsuccessful')}>Non-successful</Button>
+                    </div>
+                    <FieldError>
+                      {outcomeError === 'amount' && 'Total ACE must be more than RM 0 to mark this as successful.'}
+                      {outcomeError === 'product' && 'Select a product for every entry first.'}
+                    </FieldError>
                   </div>
-                  <h2 className="text-2xl font-bold text-amber-800 mb-2">Kept In View</h2>
-                  <p className="text-amber-700 italic mb-4">"Patience is key. Schedule a follow-up or check in later to close this sale."</p>
-                  <p className="text-sm text-amber-600">Click <strong>Save & Close</strong> below to save your changes.</p>
-                </div>
+                </>
               )}
-            </div>
-          )}
+            </Step>
+          </Accordion>
+        </DialogBody>
 
-        </div>
-
-        <div className="p-4 border-t bg-white flex justify-between items-center rounded-b-xl z-10">
+        <DialogFooter className="flex-row items-center justify-between sm:justify-between">
           {canDelete ? (
-            <button onClick={() => setShowDeleteConfirm(true)} className="text-red-600 hover:bg-red-50 px-4 py-2 rounded-lg flex items-center font-medium transition-colors">
-              <Trash2 className="w-4 h-4 mr-2" /> Delete Prospect
-            </button>
+            <Button variant="ghost" className="-ml-3.5 text-destructive hover:text-destructive" onClick={handleDelete}><Trash2 aria-hidden /> Delete prospect</Button>
+          ) : isNew ? (
+            <Button variant="outline" onClick={onClose}>Cancel</Button>
+          ) : <span />}
+          {isNew ? (
+            <Button onClick={handleCreate} disabled={isSubmitting}>{isSubmitting && <Spinner />}{isSubmitting ? 'Saving' : 'Save and continue'}</Button>
           ) : (
-            <div></div>
+            <Button onClick={handleSaveAndClose} disabled={isSubmitting}>{isSubmitting && <Spinner />}{isReadOnly ? 'Close' : isSubmitting ? 'Saving' : 'Save and close'}</Button>
           )}
-          <button onClick={handleSaveAndClose} className="bg-blue-900 hover:bg-blue-800 text-white px-6 py-2 rounded-lg font-medium flex items-center transition-colors shadow-md border border-transparent">
-            <Save className="w-4 h-4 mr-2" /> {isReadOnly ? 'Close' : 'Save & Close'}
-          </button>
-        </div>
-
-      </div>
-    </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 };
 

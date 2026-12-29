@@ -1,10 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import {
-    CalendarDays, Clock, MapPin, User as UserIcon,
-    ExternalLink, Download, Link as LinkIcon, CheckCircle2, AlertTriangle
-} from 'lucide-react';
+import { CalendarPlus, Check, ExternalLink, Link as LinkIcon } from 'lucide-react';
+import { toast } from 'sonner';
 import { API_BASE_URL } from '../services/apiClient';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Skeleton } from '@/components/ui/skeleton';
+import { LoadError } from '@/components/app/states';
 
 interface PublicEvent {
     id: string;
@@ -21,55 +25,71 @@ interface PublicEvent {
 
 const formatICSDate = (iso: string) => iso.replace(/[-:.]/g, '').slice(0, 15) + 'Z';
 
+const clock = (d: Date) => d.toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit', hour12: true });
+
+/** The frame around every state of the page. Visitors usually have no account. */
+const Page: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+    <div className="flex min-h-dvh flex-col">
+        <header className="bg-sidebar pt-[env(safe-area-inset-top)]">
+            <div className="mx-auto flex h-14 w-full max-w-lg items-center justify-between px-4">
+                <Link to="/login" className="rounded-md outline-offset-4"><img src="/vistaq-logo.png" alt="VistaQ" className="h-7 w-auto" /></Link>
+                <Button asChild variant="ghost" size="sm" className="-mr-3 text-white hover:bg-sidebar-accent hover:text-white"><Link to="/login">Sign in</Link></Button>
+            </div>
+        </header>
+        <main className="mx-auto w-full max-w-lg flex-1 px-4 pt-6 pb-12 sm:pt-12">{children}</main>
+    </div>
+);
+
 const EventPublicPage: React.FC = () => {
     const { eventId } = useParams<{ eventId: string }>();
     const [event, setEvent] = useState<PublicEvent | null>(null);
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState(false);
+    // "missing" is the server saying there is no such public event. "failed" is not getting an answer at all.
+    const [status, setStatus] = useState<'loading' | 'ready' | 'missing' | 'failed'>('loading');
+    const [attempt, setAttempt] = useState(0);
     const [copied, setCopied] = useState(false);
 
     useEffect(() => {
-        if (!eventId) { setError(true); setLoading(false); return; }
+        if (!eventId) { setStatus('missing'); return; }
+        let current = true;
+        setStatus('loading');
         fetch(`${API_BASE_URL}/events/${eventId}/public`, { cache: 'no-store' })
-            .then(r => {
-                if (!r.ok) throw new Error('Not found');
-                return r.json();
+            .then(async r => {
+                if (r.status >= 500 || r.status === 429) throw new Error('Unavailable');
+                const found: PublicEvent | null = r.ok ? (await r.json()).data : null;
+                if (!current) return;
+                setEvent(found);
+                setStatus(found ? 'ready' : 'missing');
             })
-            .then(d => setEvent(d.data))
-            .catch(() => setError(true))
-            .finally(() => setLoading(false));
-    }, [eventId]);
+            .catch(() => { if (current) setStatus('failed'); });
+        return () => { current = false; };
+    }, [eventId, attempt]);
 
-    if (loading) {
+    if (status === 'loading') {
         return (
-            <div className="min-h-screen bg-gradient-to-br from-slate-50 to-blue-50 flex items-center justify-center">
-                <div className="flex flex-col items-center gap-3 text-gray-400">
-                    <div className="w-10 h-10 border-4 border-blue-200 border-t-blue-600 rounded-full animate-spin" />
-                    <p className="text-sm font-medium">Loading event…</p>
-                </div>
-            </div>
+            <Page>
+                <Card aria-busy="true" className="[--card-spacing:--spacing(5)]">
+                    <CardContent className="flex flex-col gap-5">
+                        <span role="status" className="sr-only">Loading event</span>
+                        <Skeleton className="h-8 w-3/4" />
+                        <Skeleton className="h-28 w-full" />
+                        <Skeleton className="h-11 w-full" />
+                    </CardContent>
+                </Card>
+            </Page>
         );
     }
 
-    if (error || !event) {
+    if (status === 'failed') {
+        return <Page><LoadError title="This event didn't load" onRetry={() => setAttempt(n => n + 1)} /></Page>;
+    }
+
+    if (status === 'missing' || !event) {
         return (
-            <div className="min-h-screen bg-gradient-to-br from-slate-50 to-blue-50 flex items-center justify-center p-4">
-                <div className="bg-white rounded-2xl shadow-lg w-full max-w-sm p-8 text-center">
-                    <div className="mx-auto w-14 h-14 rounded-full bg-red-100 flex items-center justify-center mb-4">
-                        <AlertTriangle className="w-7 h-7 text-red-500" />
-                    </div>
-                    <h1 className="text-xl font-bold text-gray-900 mb-2">Event Not Found</h1>
-                    <p className="text-sm text-gray-500 mb-6">
-                        This event link may be invalid, expired, or the event has been cancelled.
-                    </p>
-                    <Link
-                        to="/login"
-                        className="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-600 text-white text-sm font-semibold rounded-xl hover:bg-blue-700 transition-colors"
-                    >
-                        Go to VistaQ
-                    </Link>
-                </div>
-            </div>
+            <Page>
+                <h1 className="text-2xl font-semibold tracking-tight">Event not found</h1>
+                <p className="mt-2 text-sm text-muted-foreground">This event link may be invalid, expired, or the event has been cancelled.</p>
+                <Button asChild className="mt-6"><Link to="/login">Go to VistaQ</Link></Button>
+            </Page>
         );
     }
 
@@ -78,16 +98,11 @@ const EventPublicPage: React.FC = () => {
     const validDate = !isNaN(startDate.getTime());
 
     const dateStr = validDate
-        ? startDate.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+        ? startDate.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).replace(',', '')
         : 'Date not set';
 
-    const timeStr = validDate
-        ? startDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true })
-        : '';
-
-    const endTimeStr = endDate && !isNaN(endDate.getTime())
-        ? endDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true })
-        : '';
+    const timeStr = validDate ? clock(startDate) : '';
+    const endTimeStr = endDate && !isNaN(endDate.getTime()) ? clock(endDate) : '';
 
     const timeDisplay = timeStr && endTimeStr
         ? `${timeStr} – ${endTimeStr}`
@@ -130,187 +145,81 @@ const EventPublicPage: React.FC = () => {
         URL.revokeObjectURL(a.href);
     };
 
-    const copyLink = () => {
-        navigator.clipboard.writeText(window.location.href).then(() => {
+    const copyLink = async () => {
+        try {
+            await navigator.clipboard.writeText(window.location.href);
             setCopied(true);
             setTimeout(() => setCopied(false), 2500);
-        });
+        } catch {
+            toast.error("The link wasn't copied", { description: "Copy it from your browser's address bar instead." });
+        }
     };
 
     return (
-        <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50 flex flex-col">
-            {/* Minimal navbar */}
-            <header className="bg-blue-900 px-4 py-3 flex items-center justify-between sticky top-0 z-10">
-                <Link to="/login">
-                    <img src="/vistaq-logo.png" alt="VistaQ" className="h-8 w-auto" />
-                </Link>
-                <Link
-                    to="/login"
-                    className="px-4 py-1.5 text-sm font-semibold text-blue-900 bg-white rounded-lg hover:bg-blue-50 transition-colors"
-                >
-                    Login
-                </Link>
-            </header>
-
-            <main className="flex-1 flex items-start justify-center p-4 pt-8 pb-16">
-                <div className="w-full max-w-lg">
-                    {/* Event Card */}
-                    <div className="bg-white rounded-2xl shadow-xl overflow-hidden">
-                        {/* Coloured top bar */}
-                        <div className="h-2 w-full bg-gradient-to-r from-blue-500 to-indigo-500" />
-
-                        {/* Header */}
-                        <div className="bg-gradient-to-r from-blue-600 to-indigo-600 px-6 py-6 text-white">
-                            <div className="flex items-start gap-4">
-                                <div className="bg-white/20 rounded-xl p-3 text-center min-w-[56px] flex-shrink-0">
-                                    <div className="text-xs font-bold uppercase opacity-80">
-                                        {validDate ? startDate.toLocaleString('default', { month: 'short' }) : '--'}
-                                    </div>
-                                    <div className="text-3xl font-black leading-none">
-                                        {validDate ? startDate.getDate() : '?'}
-                                    </div>
-                                </div>
-                                <div className="flex-1 min-w-0">
-                                    <span className="text-[10px] font-bold uppercase tracking-widest opacity-70 block mb-1">
-                                        {isOnline ? 'Online Event' : 'Event'}
-                                    </span>
-                                    <h1 className="text-2xl font-bold leading-tight">{event.event_title}</h1>
-                                    {event.status && event.status !== 'upcoming' && (
-                                        <span className={`inline-block text-xs font-semibold px-2.5 py-0.5 rounded-full mt-2 ${event.status === 'completed'
-                                            ? 'bg-green-400/30 text-green-100'
-                                            : 'bg-red-400/30 text-red-100'
-                                        }`}>
-                                            {event.status.charAt(0).toUpperCase() + event.status.slice(1)}
-                                        </span>
-                                    )}
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Details */}
-                        <div className="p-6 space-y-4">
-                            {/* Date */}
-                            <div className="flex items-start gap-3 text-sm text-gray-700">
-                                <CalendarDays className="w-4 h-4 text-blue-400 mt-0.5 flex-shrink-0" />
-                                <span className="font-medium">{dateStr}</span>
-                            </div>
-
-                            {/* Time */}
-                            {timeDisplay && (
-                                <div className="flex items-start gap-3 text-sm text-gray-700">
-                                    <Clock className="w-4 h-4 text-blue-400 mt-0.5 flex-shrink-0" />
-                                    <span>{timeDisplay}</span>
-                                </div>
-                            )}
-
-                            {/* Venue / Location */}
-                            {event.venue && (
-                                <div className="flex items-start gap-3 text-sm text-gray-700">
-                                    <MapPin className="w-4 h-4 text-blue-400 mt-0.5 flex-shrink-0" />
-                                    {/^https?:\/\//i.test(event.venue) ? (
-                                        <a
-                                            href={event.venue}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="text-blue-600 hover:underline break-all"
-                                        >
-                                            {event.venue}
-                                        </a>
-                                    ) : (
-                                        <span>{event.venue}</span>
-                                    )}
-                                </div>
-                            )}
-
-                            {/* Organizer */}
-                            {event.created_by_name && (
-                                <div className="flex items-start gap-3 text-sm text-gray-700">
-                                    <UserIcon className="w-4 h-4 text-blue-400 mt-0.5 flex-shrink-0" />
-                                    <span>Organised by <span className="font-semibold">{event.created_by_name}</span></span>
-                                </div>
-                            )}
-
-                            {/* Description */}
-                            {event.description && (
-                                <div className="bg-gray-50 rounded-xl p-4">
-                                    <p className="text-sm text-gray-600 leading-relaxed whitespace-pre-line">{event.description}</p>
-                                </div>
-                            )}
-
-                            {/* Join button (online) */}
-                            {event.meeting_link && (
-                                <a
-                                    href={event.meeting_link}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="flex items-center justify-center gap-2 w-full bg-blue-600 text-white px-4 py-3 rounded-xl font-bold text-sm hover:bg-blue-700 transition-colors shadow-md mt-2"
-                                >
-                                    <ExternalLink className="w-4 h-4" />
-                                    Join Online Meeting
-                                </a>
-                            )}
-                        </div>
-
-                        {/* Add to Calendar section */}
-                        <div className="px-6 pb-6">
-                            <div className="border-t pt-5">
-                                <p className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-3">
-                                    Save to Your Calendar
-                                </p>
-                                <div className="grid grid-cols-2 gap-2">
-                                    <a
-                                        href={googleUrl}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="flex items-center justify-center gap-2 px-3 py-2.5 text-sm font-medium bg-white border border-gray-200 rounded-xl hover:bg-gray-50 hover:border-gray-300 transition-all text-gray-700 shadow-sm"
-                                    >
-                                        <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                                            <rect x="3" y="4" width="18" height="17" rx="2" stroke="#4285F4" strokeWidth="2"/>
-                                            <path d="M16 2v4M8 2v4M3 10h18" stroke="#4285F4" strokeWidth="2" strokeLinecap="round"/>
-                                        </svg>
-                                        Google Calendar
-                                    </a>
-                                    <button
-                                        onClick={downloadICS}
-                                        className="flex items-center justify-center gap-2 px-3 py-2.5 text-sm font-medium bg-white border border-gray-200 rounded-xl hover:bg-gray-50 hover:border-gray-300 transition-all text-gray-700 shadow-sm"
-                                    >
-                                        <Download className="w-4 h-4 text-gray-500" />
-                                        Apple / Outlook
-                                    </button>
-                                    <a
-                                        href={outlookUrl}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="flex items-center justify-center gap-2 px-3 py-2.5 text-sm font-medium bg-white border border-gray-200 rounded-xl hover:bg-gray-50 hover:border-gray-300 transition-all text-gray-700 shadow-sm"
-                                    >
-                                        <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                                            <rect x="3" y="4" width="18" height="17" rx="2" stroke="#0072C6" strokeWidth="2"/>
-                                            <path d="M16 2v4M8 2v4M3 10h18" stroke="#0072C6" strokeWidth="2" strokeLinecap="round"/>
-                                        </svg>
-                                        Outlook Web
-                                    </a>
-                                    <button
-                                        onClick={copyLink}
-                                        className="flex items-center justify-center gap-2 px-3 py-2.5 text-sm font-medium bg-white border border-gray-200 rounded-xl hover:bg-gray-50 hover:border-gray-300 transition-all text-gray-700 shadow-sm"
-                                    >
-                                        {copied
-                                            ? <><CheckCircle2 className="w-4 h-4 text-green-500" /> Copied!</>
-                                            : <><LinkIcon className="w-4 h-4 text-gray-500" /> Copy Link</>
-                                        }
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
+        <Page>
+            <Card className="[--card-spacing:--spacing(5)]">
+                <CardContent className="flex flex-col gap-5">
+                    <div className="flex flex-col items-start gap-2">
+                        <h1 className="text-2xl leading-tight font-semibold tracking-tight wrap-break-word">{event.event_title}</h1>
+                        {event.status && event.status !== 'upcoming' && (
+                            <Badge variant={event.status === 'completed' ? 'success' : 'destructive'}>{event.status.charAt(0).toUpperCase() + event.status.slice(1)}</Badge>
+                        )}
                     </div>
 
-                    {/* Footer */}
-                    <p className="text-center text-xs text-gray-400 mt-6">
-                        Powered by{' '}
-                        <Link to="/login" className="text-blue-500 hover:underline font-medium">VistaQ</Link>
-                    </p>
-                </div>
-            </main>
-        </div>
+                    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-5 gap-y-3 text-base">
+                        <dt className="text-muted-foreground">When</dt>
+                        <dd>
+                            <span className="font-medium">{dateStr}</span>
+                            {timeDisplay && <span className="block tabular-nums">{timeDisplay}</span>}
+                        </dd>
+                        {(event.venue || isOnline) && (
+                            <>
+                                <dt className="text-muted-foreground">Where</dt>
+                                <dd>
+                                    {!event.venue ? 'Online' : /^https?:\/\//i.test(event.venue)
+                                        ? <a href={event.venue} target="_blank" rel="noopener noreferrer" className="font-medium text-primary underline underline-offset-4 break-all">{event.venue}</a>
+                                        : <span className="wrap-break-word">{event.venue}</span>}
+                                </dd>
+                            </>
+                        )}
+                    </dl>
+
+                    {event.meeting_link && (
+                        <Button asChild size="lg" className="w-full">
+                            <a href={event.meeting_link} target="_blank" rel="noopener noreferrer">Join online meeting <ExternalLink aria-hidden /></a>
+                        </Button>
+                    )}
+
+                    {(event.description || event.created_by_name) && (
+                        <div className="flex flex-col gap-3 border-t pt-5">
+                            {event.description && <p className="leading-relaxed whitespace-pre-line wrap-break-word">{event.description}</p>}
+                            {event.created_by_name && <p className="text-muted-foreground wrap-break-word">Organised by {event.created_by_name}</p>}
+                        </div>
+                    )}
+
+                    <div className="grid gap-2 border-t pt-5 sm:grid-cols-2">
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <Button variant="outline"><CalendarPlus aria-hidden /> Add to calendar</Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent>
+                                <DropdownMenuItem asChild><a href={googleUrl} target="_blank" rel="noopener noreferrer">Google Calendar</a></DropdownMenuItem>
+                                <DropdownMenuItem onSelect={downloadICS}>Apple or Outlook (.ics)</DropdownMenuItem>
+                                <DropdownMenuItem asChild><a href={outlookUrl} target="_blank" rel="noopener noreferrer">Outlook on the web</a></DropdownMenuItem>
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                        <Button variant="outline" onClick={copyLink}>
+                            {copied ? <Check aria-hidden /> : <LinkIcon aria-hidden />}
+                            <span aria-live="polite">{copied ? 'Link copied' : 'Copy link'}</span>
+                        </Button>
+                    </div>
+                </CardContent>
+            </Card>
+
+            <p className="mt-6 text-center text-sm text-muted-foreground">
+                Powered by <Link to="/login" className="font-medium text-foreground underline underline-offset-4">VistaQ</Link>
+            </p>
+        </Page>
     );
 };
 

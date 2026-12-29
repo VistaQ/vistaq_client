@@ -58,7 +58,7 @@ describe('Login — email step', () => {
     server.use(http.post('/api/auth/login', () => HttpResponse.error()));
     renderLogin();
     await requestCode();
-    expect(await screen.findByText('Connection Error')).toBeInTheDocument();
+    expect(await screen.findByText('Connection error')).toBeInTheDocument();
   });
 
   it('says there were too many attempts on 429', async () => {
@@ -72,9 +72,9 @@ describe('Login — email step', () => {
     loginAnswers(400);
     renderLogin();
     await requestCode();
-    await screen.findByText('Sign In Failed');
+    await screen.findByText('Sign-in failed');
     await userEvent.type(screen.getByLabelText(/email address/i), 'x');
-    expect(screen.queryByText('Sign In Failed')).not.toBeInTheDocument();
+    expect(screen.queryByText('Sign-in failed')).not.toBeInTheDocument();
   });
 });
 

@@ -1,535 +1,354 @@
 import React, { useState, useEffect } from "react";
-import { useSearchParams } from "react-router-dom";
+import { createSearchParams, Link, useSearchParams } from "react-router-dom";
+import { Bar, BarChart, CartesianGrid, LabelList, XAxis, YAxis } from "recharts";
+import { ChevronRight, Layers, Users } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { useData } from "../context/DataContext";
-import { UserRole, GroupDetailStats } from "../types";
+import { AgentStats, GroupDetailStats, GroupStats, UserRole } from "../types";
 import { apiCall } from "../services/apiClient";
-import {
-  Users,
-  Crown,
-  TrendingUp,
-  Target,
-  Trophy,
-  ChevronRight,
-  ArrowLeft,
-  DollarSign,
-  CheckCircle,
-  Clock,
-  Briefcase,
-  Grid,
-  Layers,
-  Search,
-  BarChart2,
-  Calendar,
-  AlertCircle,
-} from "lucide-react";
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  Cell,
-  Label,
-} from "recharts";
+import { formatNumber, formatRM } from "../utils/format";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { PageHeader } from "@/components/app/PageHeader";
+import { PersonAvatar } from "@/components/app/PersonAvatar";
+import { SearchInput } from "@/components/app/SearchInput";
+import { Stat, StatStrip } from "@/components/app/StatStrip";
+import { EmptyState, LoadError } from "@/components/app/states";
+import { cn } from "@/lib/utils";
 
-import { CHART_COLORS } from '../constants/tokens';
-const COLORS = CHART_COLORS;
+type RowParams = { g?: string; agent?: string };
+
+const toSearch = (params: RowParams) => `?${createSearchParams(params as Record<string, string>)}`;
+const plural = (n: number, one: string, many = `${one}s`) => `${formatNumber(n)} ${n === 1 ? one : many}`;
+
+/** ACS: the average size of a case. A dash when nothing has closed yet. */
+const formatACS = (ace: number, noc: number) => (noc > 0 ? formatRM(ace / noc) : "–");
+
+interface YearFigures { prospects: number; appointments: number; meetings: number; noc: number; ace: number }
+
+/** The same six figures, in the same order, for a group and for one agent. */
+const yearStats = (y: YearFigures | null): Stat[] => [
+  { label: "ACE", value: y && formatRM(y.ace) },
+  { label: "Closed sales (NOC)", value: y && formatNumber(y.noc) },
+  { label: "Average case (ACS)", value: y && formatACS(y.ace, y.noc) },
+  { label: "Prospects", value: y && formatNumber(y.prospects) },
+  { label: "Appointments", value: y && formatNumber(y.appointments) },
+  { label: "Sales meetings", value: y && formatNumber(y.meetings) },
+];
+
+interface CompareRow extends YearFigures {
+  id: string;
+  name: string;
+  params: RowParams;
+  agents?: number;
+  isPerson?: boolean;
+  isMe?: boolean;
+}
+
+// Below md, prospects and sales move under the name. The rest are on the page the row opens.
+const WIDE = "max-md:hidden";
+const FIGURE = "text-right tabular-nums";
+const HEAD = "h-auto py-2 align-bottom whitespace-normal text-muted-foreground";
+
+/** Groups or agents, compared down a column. The whole row opens the group or agent. */
+const CompareTable: React.FC<{ rows: CompareRow[]; heading: string; onOpen: (params: RowParams) => void }> = ({ rows, heading, onOpen }) => {
+  const isGroups = rows.some(r => r.agents !== undefined);
+  return (
+    <Table>
+      <TableHeader className={WIDE}>
+        <TableRow className="hover:bg-transparent">
+          <TableHead scope="col" className={cn(HEAD, "pl-4")}>{heading}</TableHead>
+          <TableHead scope="col" className={cn(HEAD, "text-right")}>Prospects</TableHead>
+          <TableHead scope="col" className={cn(HEAD, "text-right")}>Appointments</TableHead>
+          <TableHead scope="col" className={cn(HEAD, "text-right")}>Sales meetings</TableHead>
+          <TableHead scope="col" className={cn(HEAD, "text-right")}>Closed sales</TableHead>
+          <TableHead scope="col" className={cn(HEAD, "text-right")}>ACE</TableHead>
+          <TableHead scope="col" className={cn(HEAD, "text-right max-lg:hidden")}>ACS</TableHead>
+          {isGroups && <TableHead scope="col" className={cn(HEAD, "text-right")}>Agents</TableHead>}
+          <TableHead className="w-10"><span className="sr-only">Open</span></TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {rows.map(r => (
+          <TableRow
+            key={r.id}
+            className={cn("cursor-pointer", r.isMe && "bg-secondary hover:bg-secondary")}
+            // The name is the real link. This makes the rest of the row open the same page.
+            onClick={e => { if (!(e.target as HTMLElement).closest("a")) onOpen(r.params); }}
+          >
+            <TableCell className="py-2.5 pl-4 whitespace-normal md:min-w-36">
+              <div className="flex items-center gap-3">
+                {r.isPerson && <PersonAvatar name={r.name} className={r.isMe ? "ring-1 ring-border" : undefined} />}
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-x-2">
+                    <Link to={toSearch(r.params)} className="font-medium wrap-anywhere hover:underline md:wrap-break-word">{r.name}</Link>
+                    {r.isMe && <Badge>You</Badge>}
+                  </div>
+                  <p className="text-muted-foreground md:hidden">{plural(r.prospects, "prospect")}, {plural(r.noc, "sale")}</p>
+                </div>
+              </div>
+            </TableCell>
+            <TableCell className={cn(WIDE, FIGURE)}>{formatNumber(r.prospects)}</TableCell>
+            <TableCell className={cn(WIDE, FIGURE)}>{formatNumber(r.appointments)}</TableCell>
+            <TableCell className={cn(WIDE, FIGURE)}>{formatNumber(r.meetings)}</TableCell>
+            <TableCell className={cn(WIDE, FIGURE)}>{formatNumber(r.noc)}</TableCell>
+            <TableCell className={FIGURE}>
+              <span className="font-semibold">{formatRM(r.ace)}</span>
+              <p className="text-muted-foreground md:hidden">ACE</p>
+            </TableCell>
+            <TableCell className={cn("max-lg:hidden", FIGURE)}>{formatACS(r.ace, r.noc)}</TableCell>
+            {r.agents !== undefined && <TableCell className={cn(WIDE, FIGURE)}>{formatNumber(r.agents)}</TableCell>}
+            <TableCell className="w-10 pr-4 pl-1"><ChevronRight className="ml-auto size-4 text-muted-foreground" aria-hidden /></TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
+};
+
+const LoadingTitle: React.FC = () => <><Skeleton className="h-7 w-48" /><span className="sr-only">Loading</span></>;
+
+const RowsSkeleton: React.FC = () => (
+  <div className="flex flex-col gap-3 px-4 py-1">{[0, 1, 2, 3, 4].map(i => <Skeleton key={i} className="h-10 w-full" />)}</div>
+);
+
+const groupRow = (g: GroupStats): CompareRow => ({
+  id: g.group_id,
+  name: g.group_name,
+  params: { g: g.group_id },
+  prospects: g.ytd_prospects,
+  appointments: g.ytd_appointments_set,
+  meetings: g.ytd_sales_meetings,
+  noc: g.ytd_sales_noc,
+  ace: g.ytd_sales_ace,
+  agents: g.ytd_agents_count,
+});
+
+const agentFigures = (a: AgentStats): YearFigures => ({
+  prospects: a.ytd_prospects,
+  appointments: a.ytd_appointments_set,
+  meetings: a.ytd_sales_meetings,
+  noc: a.ytd_sales_noc,
+  ace: a.ytd_sales_ace,
+});
+
+const chartConfig = { value: { label: "This month", color: "var(--chart-1)" } } satisfies ChartConfig;
+
+/** One agent's month so far, step by step. The figures above it are for the year. */
+const MonthPipeline: React.FC<{ agent: AgentStats }> = ({ agent }) => {
+  const steps = [
+    { name: "Prospects", value: agent.mtd_prospects },
+    { name: "Appointments", value: agent.mtd_appointments_set },
+    { name: "Sales meetings", value: agent.mtd_sales_meetings },
+    { name: "Closed sales", value: agent.mtd_sales_noc },
+  ];
+  const month = new Date().toLocaleString("en-GB", { month: "long", year: "numeric" });
+  const isEmpty = steps.every(s => s.value === 0) && agent.mtd_sales_ace === 0;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle role="heading" aria-level={2}>This month</CardTitle>
+        <CardDescription>{month}{!isEmpty && <>, <span className="whitespace-nowrap tabular-nums">{formatRM(agent.mtd_sales_ace)}</span> ACE closed</>}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        {isEmpty ? <p className="py-6 text-muted-foreground">No activity recorded this month.</p> : (
+          <ChartContainer
+            config={chartConfig}
+            role="img"
+            aria-label={`Bar chart for ${month}. ${steps.map(s => `${s.name}: ${formatNumber(s.value)}`).join(". ")}.`}
+            className="aspect-auto h-52 w-full"
+          >
+            <BarChart data={steps} layout="vertical" accessibilityLayer={false} margin={{ top: 0, right: 32, bottom: 0, left: 0 }}>
+              <CartesianGrid horizontal={false} />
+              <XAxis type="number" domain={[0, (max: number) => Math.max(max, 1)]} allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 12 }} tickFormatter={formatNumber} />
+              <YAxis type="category" dataKey="name" width={124} tickLine={false} axisLine={false} tick={{ fontSize: 12 }} />
+              <ChartTooltip
+                cursor={false}
+                content={
+                  <ChartTooltipContent
+                    hideIndicator
+                    formatter={(value, _name, item) => (
+                      <span className="tabular-nums">
+                        {item.payload.name === "Closed sales"
+                          ? `${plural(Number(value), "sale")}, ${formatRM(agent.mtd_sales_ace)} ACE`
+                          : formatNumber(Number(value))}
+                      </span>
+                    )}
+                  />
+                }
+              />
+              <Bar dataKey="value" fill="var(--color-value)" radius={[0, 4, 4, 0]} maxBarSize={20} isAnimationActive={false}>
+                <LabelList dataKey="value" position="right" offset={8} fontSize={12} className="fill-foreground font-medium" formatter={v => formatNumber(Number(v))} />
+              </Bar>
+            </BarChart>
+          </ChartContainer>
+        )}
+      </CardContent>
+    </Card>
+  );
+};
+
+/** Every group this person looks after. */
+const GroupList: React.FC<{ onOpen: (params: RowParams) => void }> = ({ onOpen }) => {
+  const { groupStats, groupStatsError, refetchGroupStats } = useData();
+  const [isLoading, setIsLoading] = useState(true);
+
+  const load = () => {
+    setIsLoading(true);
+    refetchGroupStats().finally(() => setIsLoading(false));
+  };
+
+  useEffect(load, []);
+
+  const failed = groupStatsError && !isLoading;
+
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader title="Group Progress" description="This year so far. Open a group to see its agents." />
+      {failed && <LoadError title={groupStats.length > 0 ? "These figures may be out of date" : "Group figures didn't load"} onRetry={load} />}
+      {groupStats.length > 0 ? (
+        <Card className="py-0 md:pt-2"><CompareTable heading="Group" rows={groupStats.map(groupRow)} onOpen={onOpen} /></Card>
+      ) : isLoading ? (
+        <Card><RowsSkeleton /></Card>
+      ) : !failed && (
+        <Card><EmptyState icon={Layers} title="No groups to show">Groups you look after are listed here.</EmptyState></Card>
+      )}
+    </div>
+  );
+};
 
 const Group: React.FC = () => {
   const { currentUser } = useAuth();
-  const { groupStats, refetchGroupStats, isLoadingProspects, prospects } = useData();
   const [searchParams, setSearchParams] = useSearchParams();
-  const selectedAgentId = searchParams.get('agent');
-  const trainerSelectedGroupId = searchParams.get('g');
+  const selectedAgentId = searchParams.get("agent");
+  const trainerSelectedGroupId = searchParams.get("g");
   const [searchTerm, setSearchTerm] = useState("");
 
-  // Group detail stats fetched from API
   const [groupDetailStats, setGroupDetailStats] = useState<GroupDetailStats | null>(null);
-  const [isLoadingGroupDetail, setIsLoadingGroupDetail] = useState(false);
+  const [groupDetailError, setGroupDetailError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
-  // User Roles Logic
-  const isTrainer = currentUser?.role === UserRole.TRAINER;
-  const isMasterTrainer = currentUser?.role === UserRole.MASTER_TRAINER;
-  const isAdmin = currentUser?.role === UserRole.ADMIN;
-  const isMultiGroupUser = isTrainer || isMasterTrainer || isAdmin;
+  const isMultiGroupUser =
+    currentUser?.role === UserRole.TRAINER ||
+    currentUser?.role === UserRole.MASTER_TRAINER ||
+    currentUser?.role === UserRole.ADMIN;
 
-  // Determine current group ID (needed for useEffect dependency)
-  const currentGroupId = isMultiGroupUser
-    ? trainerSelectedGroupId
-    : currentUser?.group_id;
+  const currentGroupId = isMultiGroupUser ? trainerSelectedGroupId : currentUser?.group_id;
 
-  // Fetch group detail stats for the selected/current group
-  // IMPORTANT: Must be before any early returns to comply with Rules of Hooks
   useEffect(() => {
-    const fetchGroupDetailStats = async () => {
-      if (!currentGroupId) return;
-      setIsLoadingGroupDetail(true);
-      try {
-        const res = await apiCall(`/groups/${currentGroupId}/stats`);
-        setGroupDetailStats(res.data ?? null);
-      } catch (error) {
+    // Clear the last group first, so its figures never show under another group.
+    setGroupDetailStats(null);
+    setGroupDetailError(false);
+    if (!currentGroupId) return;
+    let isCurrent = true;
+    apiCall(`/groups/${currentGroupId}/stats`)
+      .then(res => {
+        if (!isCurrent) return;
+        if (res.data) setGroupDetailStats(res.data);
+        else setGroupDetailError(true);
+      })
+      .catch(error => {
         console.error("Failed to fetch group detail stats:", error);
-        setGroupDetailStats(null);
-      } finally {
-        setIsLoadingGroupDetail(false);
-      }
-    };
-    fetchGroupDetailStats();
-  }, [currentGroupId]);
+        if (isCurrent) setGroupDetailError(true);
+      });
+    return () => { isCurrent = false; };
+  }, [currentGroupId, attempt]);
 
-  // Refresh group stats list when trainer/admin grid is shown
-  useEffect(() => {
-    if (isMultiGroupUser) {
-      refetchGroupStats();
-    }
-  }, []);
+  const open = (params: RowParams) => setSearchParams(params as Record<string, string>);
 
-  // TRAINER / ADMIN VIEW: GROUP SELECTION GRID
-  if (isMultiGroupUser && !trainerSelectedGroupId) {
-    const visibleGroupStats = groupStats;
-
-    return (
-      <div className="space-y-6">
-        {!isLoadingProspects && prospects.length === 0 && (
-          <div className="flex items-center gap-3 bg-red-50 border border-red-200 text-red-700 rounded-xl px-4 py-3 text-sm">
-            <AlertCircle className="w-5 h-5 flex-shrink-0" />
-            <span>Prospect data could not be loaded. Check your connection and refresh.</span>
-          </div>
-        )}
-        <div className="flex justify-between items-center">
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">
-              Group Performance Dashboard
-            </h1>
-            <p className="text-sm text-gray-500">
-              {isAdmin
-                ? "System Administrator View: Select a group to audit."
-                : "Select a managed group to view detailed performance and analytics."}
-            </p>
-          </div>
-        </div>
-
-        {visibleGroupStats.length > 0 ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {visibleGroupStats.map((g) => {
-              const gAcsYTD =
-                g.ytd_sales_noc > 0 ? g.ytd_sales_ace / g.ytd_sales_noc : 0;
-
-              return (
-                <button
-                  key={g.group_id}
-                  onClick={() => setSearchParams({ g: g.group_id })}
-                  className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 hover:shadow-md hover:border-blue-300 transition-all text-left group flex flex-col h-full"
-                >
-                  <div className="flex items-center justify-between mb-4">
-                    <h3 className="text-lg font-bold text-gray-800 group-hover:text-blue-600 transition-colors line-clamp-1">
-                      {g.group_name}
-                    </h3>
-                    <div className="p-2 bg-blue-50 text-blue-600 rounded-lg shrink-0 ml-2">
-                      <Layers className="w-5 h-5" />
-                    </div>
-                  </div>
-
-                  <div className="space-y-3 flex-1">
-                    <div className="flex justify-between text-sm">
-                      <span className="text-gray-500">Prospects (YTD)</span>
-                      <span className="font-bold text-gray-900">{g.ytd_prospects}</span>
-                    </div>
-                    <div className="flex justify-between text-sm">
-                      <span className="text-gray-500">Appointments (YTD)</span>
-                      <span className="font-bold text-gray-900">{g.ytd_appointments_set}</span>
-                    </div>
-                    <div className="flex justify-between text-sm">
-                      <span className="text-gray-500">Sales Meetings (YTD)</span>
-                      <span className="font-bold text-gray-900">{g.ytd_sales_meetings}</span>
-                    </div>
-                    <div className="flex justify-between text-sm">
-                      <span className="text-gray-500">Sales (YTD)</span>
-                      <div className="text-right">
-                        <span className="font-bold text-gray-900 block">{g.ytd_sales_noc} NOC</span>
-                        <span className="font-bold text-green-600 text-xs text-right block">RM {g.ytd_sales_ace.toLocaleString()} ACE</span>
-                      </div>
-                    </div>
-                    <div className="flex justify-between text-sm">
-                      <span className="text-gray-500">No. of Agents</span>
-                      <span className="font-bold text-gray-900">{g.ytd_agents_count}</span>
-                    </div>
-                    <div className="flex justify-between text-sm">
-                      <span className="text-gray-500">ACS (YTD)</span>
-                      <span className="font-bold text-yellow-600">
-                        RM{" "}
-                        {gAcsYTD.toLocaleString(undefined, {
-                          maximumFractionDigits: 0,
-                        })}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="mt-4 pt-4 border-t border-gray-100 flex items-center text-blue-600 text-sm font-medium">
-                    View Dashboard <ChevronRight className="w-4 h-4 ml-1" />
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="p-12 text-center text-gray-500 bg-white rounded-xl border border-dashed">
-            <Grid className="w-12 h-12 mx-auto mb-4 opacity-20" />
-            <p>No groups available to view.</p>
-          </div>
-        )}
-      </div>
-    );
-  }
+  if (isMultiGroupUser && !trainerSelectedGroupId) return <GroupList onOpen={open} />;
 
   if (!currentGroupId) {
     return (
-      <div className="flex flex-col items-center justify-center h-full text-gray-500">
-        <Users className="w-16 h-16 mb-4 opacity-20" />
-        <p>You are not assigned to any group.</p>
+      <div className="flex flex-col gap-6">
+        <PageHeader title="Group Progress" />
+        <Card><EmptyState icon={Users} title="You are not assigned to any group" /></Card>
       </div>
     );
   }
 
-  // --- GROUP DATA FROM API ---
+  const isLoading = !groupDetailStats && !groupDetailError;
+  const retry = () => setAttempt(n => n + 1);
   const ytd = groupDetailStats?.ytd;
-  const groupName = groupDetailStats?.group_name ?? 'My Group';
-  const now = new Date();
+  const groupName = groupDetailStats?.group_name ?? "Group Progress";
+  const groupParams: RowParams = trainerSelectedGroupId ? { g: trainerSelectedGroupId } : {};
 
-  // ACS derived
-  const acsYTD_Grp = (ytd?.sales_noc ?? 0) > 0
-    ? (ytd?.sales_ace ?? 0) / (ytd?.sales_noc ?? 1)
-    : 0;
+  const agents = [...(groupDetailStats?.agents ?? [])].sort((a, b) => b.ytd_sales_ace - a.ytd_sales_ace);
 
-  // Agent list mapped from API response, sorted by ACE desc
-  const agentList = (groupDetailStats?.agents ?? [])
-    .map((a) => ({
-      id: a.agent_id,
-      name: a.agent_name,
-      prospects: a.ytd_prospects,
-      appointments: a.ytd_appointments_set,
-      salesMeetings: a.ytd_sales_meetings,
-      sales: a.ytd_sales_noc,
-      fyc: a.ytd_sales_ace,
-      mtd_prospects: a.mtd_prospects,
-      mtd_appointments_set: a.mtd_appointments_set,
-      mtd_sales_meetings: a.mtd_sales_meetings,
-      mtd_sales_noc: a.mtd_sales_noc,
-      mtd_sales_ace: a.mtd_sales_ace,
-    }))
-    .sort((a, b) => b.fyc - a.fyc);
-
-  const filteredAgentList = agentList.filter((a) =>
-    a.name.toLowerCase().includes(searchTerm.toLowerCase()),
-  );
-
-  // --- AGENT DETAIL VIEW RENDERER ---
+  // --- ONE AGENT ---
   if (selectedAgentId) {
-    const agent = agentList.find((u) => u.id === selectedAgentId);
-    if (!agent) return <div>Agent not found</div>;
-
-    const aAcsYTD = agent.sales > 0 ? agent.fyc / agent.sales : 0;
-
-    const chartData = [
-      { name: 'Prospects',        value: agent.mtd_prospects,        barType: 'count' },
-      { name: 'Appointments Set', value: agent.mtd_appointments_set, barType: 'count' },
-      { name: 'Sales Meetings',   value: agent.mtd_sales_meetings,   barType: 'count' },
-      { name: 'Sales',            value: agent.mtd_sales_noc,        barType: 'sales', ace: agent.mtd_sales_ace },
-    ];
-
-    const AgentCustomTooltip = ({ active, payload, label }: { active?: boolean; payload?: { payload: { barType: string; value: number; ace?: number } }[]; label?: string }) => {
-      if (active && payload && payload.length) {
-        const data = payload[0].payload;
-        return (
-          <div className="bg-white p-3 border border-gray-100 shadow-lg rounded-lg">
-            <p className="font-bold text-gray-900 mb-1">{label}</p>
-            {data.barType === 'sales' ? (
-              <>
-                <p className="text-blue-600 text-sm font-medium">NOC {data.value}</p>
-                <p className="text-green-600 text-sm font-medium">ACE RM {data.ace.toLocaleString()}</p>
-              </>
-            ) : (
-              <p className="text-blue-600 text-sm font-medium">{data.value}</p>
-            )}
-          </div>
-        );
-      }
-      return null;
-    };
-
+    const agent = agents.find(a => a.agent_id === selectedAgentId);
     return (
-      <div className="space-y-6 animate-in fade-in slide-in-from-right-4 duration-300">
-        <div className="flex items-center space-x-4">
-          <button
-            onClick={() => setSearchParams(trainerSelectedGroupId ? { g: trainerSelectedGroupId } : {})}
-            className="p-2 rounded-full hover:bg-gray-200 text-gray-600 transition-colors"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">{agent.name}</h1>
-            <p className="text-sm text-gray-500">
-              Individual Performance Dashboard
-            </p>
-          </div>
-        </div>
-
-        {/* Dashboard Widgets for Individual Agent */}
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-          <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-100 flex flex-col items-start">
-             <div className="p-2 bg-blue-50 text-blue-600 rounded-lg mb-3"><Users className="w-5 h-5" /></div>
-             <p className="text-sm font-medium text-gray-500 mb-1">Total Prospects (YTD)</p>
-             <h3 className="text-3xl font-bold text-gray-900">{agent.prospects}</h3>
-          </div>
-
-          <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-100 flex flex-col items-start">
-             <div className="p-2 bg-purple-50 text-purple-600 rounded-lg mb-3"><Calendar className="w-5 h-5" /></div>
-             <p className="text-sm font-medium text-gray-500 mb-1">Total Appointments (YTD)</p>
-             <h3 className="text-3xl font-bold text-gray-900">{agent.appointments}</h3>
-          </div>
-
-          <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-100 flex flex-col items-start">
-             <div className="p-2 bg-indigo-50 text-indigo-600 rounded-lg mb-3"><Target className="w-5 h-5" /></div>
-             <p className="text-sm font-medium text-gray-500 mb-1">Sales Meetings (YTD)</p>
-             <h3 className="text-3xl font-bold text-gray-900">{agent.salesMeetings}</h3>
-          </div>
-
-          <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-100 flex flex-col items-start">
-             <div className="p-2 bg-green-50 text-green-600 rounded-lg mb-3"><DollarSign className="w-5 h-5" /></div>
-             <p className="text-sm font-medium text-gray-500 mb-1">Total Sales (YTD)</p>
-             <div className="flex items-baseline gap-2">
-                <h3 className="text-3xl font-bold text-gray-900">{agent.sales}</h3>
-                <span className="text-xs text-gray-400">NOC</span>
-             </div>
-             <div className="flex items-baseline gap-1 mt-1">
-                <p className="text-2xl font-bold text-green-600">RM {agent.fyc.toLocaleString()}</p>
-                <span className="text-xs text-gray-400">ACE</span>
-             </div>
-          </div>
-
-          <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-100 flex flex-col items-start">
-             <div className="p-2 bg-yellow-50 text-yellow-600 rounded-lg mb-3"><BarChart2 className="w-5 h-5" /></div>
-             <p className="text-sm font-medium text-gray-500 mb-1">ACS (ACE/NOC) (YTD)</p>
-             <h3 className="text-3xl font-bold text-yellow-600 mt-1">RM {aAcsYTD.toLocaleString(undefined, { maximumFractionDigits: 0 })}</h3>
-          </div>
-        </div>
-
-        <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
-          <div className="flex justify-between items-center mb-6">
-            <h3 className="text-lg font-bold text-gray-800">Month-To-Date Pipeline</h3>
-            <span className="text-xs font-medium px-2 py-1 bg-gray-100 text-gray-600 rounded">{now.toLocaleString('default', { month: 'long', year: 'numeric' })} MTD</span>
-          </div>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartData} margin={{ top: 20, right: 30, left: 20, bottom: 5 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                <YAxis allowDecimals={false} tickFormatter={(v) => v.toLocaleString()}>
-                  <Label value="No. / RM'000" angle={-90} position="insideLeft" offset={-5} style={{ fontSize: '10px', fill: '#6B7280' }} />
-                </YAxis>
-                <Tooltip content={<AgentCustomTooltip />} />
-                <Bar dataKey="value" radius={[4, 4, 0, 0]}>
-                  {chartData.map((entry, index) => (
-                    <Cell
-                      key={`cell-${index}`}
-                      fill={COLORS[index % COLORS.length]}
-                    />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
+      <div className="flex flex-col gap-6">
+        <PageHeader
+          title={agent?.agent_name ?? (isLoading ? <LoadingTitle /> : groupDetailError ? "Agent" : "Agent not found")}
+          description={agent && "This year so far"}
+          back={{ label: groupDetailStats?.group_name ?? "Back to group", onClick: () => open(groupParams) }}
+        />
+        {groupDetailError && <LoadError title="This agent's figures didn't load" onRetry={retry} />}
+        {!isLoading && !groupDetailError && !agent && (
+          <Card><EmptyState icon={Users} title="This agent isn't in the group">They may have moved to another group. Go back to pick someone else.</EmptyState></Card>
+        )}
+        {(isLoading || agent) && <StatStrip className="lg:grid-cols-3" loading={isLoading} stats={yearStats(agent ? agentFigures(agent) : null)} />}
+        {agent && <MonthPipeline agent={agent} />}
       </div>
     );
   }
 
-  // --- DEFAULT VIEW: AGENT LIST & STATS ---
+  // --- ONE GROUP ---
+  const query = searchTerm.trim().toLowerCase();
+  const shown = agents.filter(a => a.agent_name.toLowerCase().includes(query));
+
   return (
-    <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <div>
-          {isMultiGroupUser && (
-            <button
-              onClick={() => setSearchParams({})}
-              className="flex items-center text-sm text-gray-500 hover:text-blue-600 mb-2 transition-colors"
-            >
-              <ArrowLeft className="w-4 h-4 mr-1" /> Back to Group List
-            </button>
-          )}
-          <h1 className="text-2xl font-bold text-gray-900 uppercase tracking-wide flex items-center">
-            <Crown className="w-6 h-6 mr-3 text-yellow-500" />
-            {groupName}
-          </h1>
-          <p className="text-sm text-gray-500">
-            Team Performance & Sales Overview
-          </p>
-        </div>
-      </div>
-
-      {/* Analytics Cards (YTD) */}
-      <h3 className="text-lg font-bold text-gray-800 flex items-center mt-6">
-        <Target className="w-5 h-5 mr-2 text-gray-500" />
-        Performance Metrics (YTD)
-      </h3>
-      <div className="grid grid-cols-2 md:grid-cols-6 gap-4">
-         <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-100 flex flex-col items-start">
-            <div className="p-2 bg-blue-50 text-blue-600 rounded-lg mb-3"><Users className="w-5 h-5" /></div>
-            <p className="text-sm font-medium text-gray-500 mb-1">Total Prospects (YTD)</p>
-            <h3 className="text-3xl font-bold text-gray-900">{ytd?.prospects ?? 0}</h3>
-         </div>
-
-         <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-100 flex flex-col items-start">
-            <div className="p-2 bg-purple-50 text-purple-600 rounded-lg mb-3"><Calendar className="w-5 h-5" /></div>
-            <p className="text-sm font-medium text-gray-500 mb-1">Total Appointments (YTD)</p>
-            <h3 className="text-3xl font-bold text-gray-900">{ytd?.appointments_set ?? 0}</h3>
-         </div>
-
-         <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-100 flex flex-col items-start">
-            <div className="p-2 bg-indigo-50 text-indigo-600 rounded-lg mb-3"><Target className="w-5 h-5" /></div>
-            <p className="text-sm font-medium text-gray-500 mb-1">Sales Meetings (YTD)</p>
-            <h3 className="text-3xl font-bold text-gray-900">{ytd?.sales_meetings ?? 0}</h3>
-         </div>
-
-         <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-100 flex flex-col items-start">
-            <div className="p-2 bg-green-50 text-green-600 rounded-lg mb-3"><DollarSign className="w-5 h-5" /></div>
-            <p className="text-sm font-medium text-gray-500 mb-1">Total Sales (YTD)</p>
-            <div className="flex items-baseline gap-2">
-               <h3 className="text-3xl font-bold text-gray-900">{ytd?.sales_noc ?? 0}</h3>
-               <span className="text-xs text-gray-400">NOC</span>
-            </div>
-            <div className="flex items-baseline gap-1 mt-1">
-               <p className="text-2xl font-bold text-green-600">RM {(ytd?.sales_ace ?? 0).toLocaleString()}</p>
-               <span className="text-xs text-gray-400">ACE</span>
-            </div>
-         </div>
-
-         <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-100 flex flex-col items-start">
-            <div className="p-2 bg-gray-50 text-gray-600 rounded-lg mb-3"><Users className="w-5 h-5" /></div>
-            <p className="text-sm font-medium text-gray-500 mb-1">No. of Agents</p>
-            <h3 className="text-3xl font-bold text-gray-900">{ytd?.agents_count ?? 0}</h3>
-            <p className="text-xs text-gray-400 mt-1">Total in Group</p>
-         </div>
-
-         <div className="bg-white p-5 rounded-xl shadow-sm border border-gray-100 flex flex-col items-start">
-            <div className="p-2 bg-yellow-50 text-yellow-600 rounded-lg mb-3"><BarChart2 className="w-5 h-5" /></div>
-            <p className="text-sm font-medium text-gray-500 mb-1">ACS (ACE/NOC)</p>
-            <h3 className="text-3xl font-bold text-yellow-600 mt-1">RM {acsYTD_Grp.toLocaleString(undefined, { maximumFractionDigits: 0 })}</h3>
-         </div>
-      </div>
-
-      {/* Search Bar */}
-      <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex items-center space-x-4">
-        <div className="relative flex-1 max-w-md">
-          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4" />
-          <input
-            type="text"
-            placeholder="Search agent by name..."
-            className="w-full pl-10 pr-4 py-2 bg-gray-50 border border-gray-300 text-gray-900 rounded-lg focus-visible:ring-2 focus-visible:ring-blue-500 focus:outline-none"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title={isLoading ? <LoadingTitle /> : groupName}
+        description={ytd && `${plural(ytd.agents_count ?? 0, "agent")}, this year so far`}
+        back={isMultiGroupUser ? { label: "All groups", onClick: () => open({}) } : undefined}
+      />
+      {groupDetailError ? <LoadError title="This group's figures didn't load" onRetry={retry} /> : (
+        <>
+          <StatStrip
+            className="lg:grid-cols-3"
+            loading={isLoading}
+            stats={yearStats(ytd ? { prospects: ytd.prospects, appointments: ytd.appointments_set, meetings: ytd.sales_meetings, noc: ytd.sales_noc, ace: ytd.sales_ace } : null)}
           />
-        </div>
-      </div>
-
-      {/* Agent Performance Table */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
-        <div className="px-6 py-5 border-b border-gray-100 bg-gray-50 flex justify-between items-center">
-          <h3 className="font-bold text-gray-800 flex items-center">
-            <Trophy className="w-5 h-5 mr-2 text-yellow-600" />
-            Agent Activities &amp; Sales Results
-          </h3>
-          <span className="text-xs text-gray-500 italic">
-            Click "View" to see agent details
-          </span>
-        </div>
-        <table className="w-full text-left">
-          <thead className="bg-white border-b border-gray-200">
-            <tr>
-              <th className="px-6 py-4 text-xs font-bold text-gray-500 uppercase tracking-wider">
-                Agent Name
-              </th>
-              <th className="px-6 py-4 text-xs font-bold text-gray-500 uppercase tracking-wider text-center">
-                Prospects
-              </th>
-              <th className="px-6 py-4 text-xs font-bold text-gray-500 uppercase tracking-wider text-center">
-                Appointments
-              </th>
-              <th className="px-6 py-4 text-xs font-bold text-gray-500 uppercase tracking-wider text-center">
-                Sales Meetings
-              </th>
-              <th className="px-6 py-4 text-xs font-bold text-gray-500 uppercase tracking-wider text-center">
-                Sales Closed
-              </th>
-              <th className="px-6 py-4 text-xs font-bold text-gray-500 uppercase tracking-wider text-right">
-                Total ACE (MYR)
-              </th>
-              <th className="px-6 py-4 text-xs font-bold text-gray-500 uppercase tracking-wider text-right">
-                Action
-              </th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100">
-            {filteredAgentList.map((agent) => (
-              <tr
-                key={agent.id}
-                className={`hover:bg-blue-50 transition-colors ${agent.id === currentUser?.id ? "bg-blue-50/50" : ""}`}
-              >
-                <td className="px-6 py-4">
-                  <div className="flex items-center">
-                    <div className="w-8 h-8 rounded-full bg-indigo-100 text-indigo-600 flex items-center justify-center font-bold text-xs mr-3">
-                      {agent.name.charAt(0)}
-                    </div>
-                    <div>
-                      <p
-                        className={`font-semibold ${agent.id === currentUser?.id ? "text-blue-700" : "text-gray-900"}`}
-                      >
-                        {agent.name} {agent.id === currentUser?.id && "(You)"}
-                      </p>
-                    </div>
-                  </div>
-                </td>
-                <td className="px-6 py-4 text-center">
-                  <span className="inline-block px-3 py-1 bg-gray-100 rounded-full text-xs font-bold text-gray-700">
-                    {agent.prospects}
-                  </span>
-                </td>
-                <td className="px-6 py-4 text-center">
-                  <span className="inline-block px-3 py-1 bg-amber-50 text-amber-700 rounded-full text-xs font-bold">
-                    {agent.appointments}
-                  </span>
-                </td>
-                <td className="px-6 py-4 text-center">
-                  <span className="inline-block px-3 py-1 bg-blue-50 text-blue-700 rounded-full text-xs font-bold">
-                    {agent.salesMeetings}
-                  </span>
-                </td>
-                <td className="px-6 py-4 text-center">
-                  <span className="inline-block px-3 py-1 bg-green-50 text-green-700 rounded-full text-xs font-bold">
-                    {agent.sales}
-                  </span>
-                </td>
-                <td className="px-6 py-4 text-right">
-                  <span className="font-mono font-medium text-gray-900">
-                    {agent.fyc.toLocaleString()}
-                  </span>
-                </td>
-                <td className="px-6 py-4 text-right">
-                  <button
-                    onClick={() => setSearchParams(trainerSelectedGroupId ? { g: trainerSelectedGroupId, agent: agent.id } : { agent: agent.id })}
-                    className="text-blue-600 hover:text-blue-800 text-sm font-medium flex items-center justify-end w-full"
-                  >
-                    View <ChevronRight className="w-4 h-4 ml-1" />
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+          <Card className="gap-3 pb-0">
+            <CardHeader className="items-center max-sm:grid-cols-1!">
+              <div>
+                <CardTitle role="heading" aria-level={2}>Agents</CardTitle>
+                <CardDescription>Highest ACE first</CardDescription>
+              </div>
+              {(isLoading || agents.length > 0) && (
+                <CardAction className="self-center max-sm:col-start-1 max-sm:row-start-2 max-sm:mt-2 max-sm:w-full sm:w-64">
+                  <SearchInput label="Search agents by name" placeholder="Search by name" value={searchTerm} onChange={e => setSearchTerm(e.target.value)} />
+                </CardAction>
+              )}
+            </CardHeader>
+            {isLoading ? <div className="pb-4"><RowsSkeleton /></div>
+              : agents.length === 0 ? <EmptyState icon={Users} title="No agents in this group yet" />
+              : shown.length === 0 ? <EmptyState title={`No agent matches "${searchTerm.trim()}"`}>Check the spelling or search for part of the name.</EmptyState>
+              : (
+                <CompareTable
+                  heading="Agent"
+                  onOpen={open}
+                  rows={shown.map(a => ({
+                    ...agentFigures(a),
+                    id: a.agent_id,
+                    name: a.agent_name,
+                    params: { ...groupParams, agent: a.agent_id },
+                    isPerson: true,
+                    isMe: a.agent_id === currentUser?.id,
+                  }))}
+                />
+              )}
+          </Card>
+        </>
+      )}
     </div>
   );
 };

@@ -1,10 +1,17 @@
-
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import type { LoginLocationState } from './Login';
+import { AuthShell } from '@/components/app/AuthShell';
 import { apiCall } from '../services/apiClient';
-import { Mail, User, Users, AlertCircle, Loader2, IdCard, MapPin, WifiOff } from 'lucide-react';
+import { CircleAlert, WifiOff } from 'lucide-react';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
+import { Spinner } from '@/components/ui/spinner';
 
 type PublicGroup = { id: string; name: string };
 
@@ -62,12 +69,15 @@ const Signup: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [rateLimited, setRateLimited] = useState(false);
   const [groupsLoadError, setGroupsLoadError] = useState(false);
+  const [groupsLoaded, setGroupsLoaded] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
 
   const fetchPublicGroups = () => {
     setGroupsLoadError(false);
     apiCall('/public/groups').then((res: any) => {
       const items: PublicGroup[] = Array.isArray(res.data) ? res.data : [];
       setPublicGroups(items);
+      setGroupsLoaded(true);
     }).catch(() => {
       setGroupsLoadError(true);
     });
@@ -117,11 +127,17 @@ const Signup: React.FC = () => {
     return valid;
   };
 
+  /** The button is at the bottom of a long form, so an error above it can be off screen on a phone. */
+  const focusFirstError = () => requestAnimationFrame(() => formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     clearErrors();
 
-    if (!validate()) return;
+    if (!validate()) {
+      focusFirstError();
+      return;
+    }
 
     setLoading(true);
     try {
@@ -149,187 +165,143 @@ const Signup: React.FC = () => {
         setGeneralError(message);
         if (!err?.status) setIsNetworkError(true);
       }
+      focusFirstError();
     } finally {
       setLoading(false);
     }
   };
 
-  const fieldClass = (hasError: boolean) =>
-    `block w-full pl-10 pr-3 py-3 bg-white border rounded-lg focus-visible:ring-2 focus-visible:ring-blue-500 focus:border-blue-500 transition-colors text-gray-900 ${hasError ? 'border-red-400' : 'border-gray-300'}`;
-
   return (
-    <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-xl shadow-2xl w-full max-w-md overflow-hidden border border-gray-100">
-        <div className="bg-blue-600 p-10 text-center">
-          <div className="flex justify-center mb-4">
-            <img src="/vistaq-logo.png" alt="VistaQ" className="h-16 w-auto" />
-          </div>
-          <p className="text-blue-100 text-sm tracking-wide">Join the Sales Team</p>
-          <p className="text-blue-200/70 text-sm mt-1">Version 3.0</p>
-        </div>
+    <AuthShell
+      line="Join the sales team"
+      title="Create your account"
+      other={{ question: 'Already have an account?', to: '/login', label: 'Sign in' }}
+    >
+      <form ref={formRef} onSubmit={handleSubmit}>
+        <FieldGroup>
+          <Field data-invalid={!!nameError}>
+            <FieldLabel htmlFor="signup-name">Full name</FieldLabel>
+            <Input
+              id="signup-name"
+              type="text"
+              autoComplete="name"
+              value={name}
+              onChange={(e) => { setName(e.target.value); setNameError(''); }}
+              placeholder="John Doe"
+              aria-invalid={!!nameError}
+              aria-describedby={nameError ? 'signup-name-error' : undefined}
+            />
+            <FieldError id="signup-name-error">{nameError}</FieldError>
+          </Field>
 
-        <div className="p-8">
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {generalError && (
-              <div className="bg-red-50 text-red-700 p-4 rounded-lg flex items-start gap-3 text-sm border border-red-200">
-                {isNetworkError
-                  ? <WifiOff className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                  : <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                }
-                <div>
-                  <p className="font-semibold mb-0.5">{isNetworkError ? 'Connection Error' : 'Registration Failed'}</p>
-                  <p>{generalError}</p>
-                </div>
+          <Field data-invalid={!!agentCodeError}>
+            <FieldLabel htmlFor="signup-agent-code">Agent code</FieldLabel>
+            <Input
+              id="signup-agent-code"
+              type="text"
+              autoComplete="off"
+              value={agentCode}
+              onChange={(e) => { setAgentCode(e.target.value); setAgentCodeError(''); }}
+              placeholder="e.g. AGT-12345"
+              aria-invalid={!!agentCodeError}
+              aria-describedby="signup-agent-code-note"
+            />
+            {agentCodeError
+              ? <FieldError id="signup-agent-code-note">{agentCodeError}</FieldError>
+              : <FieldDescription id="signup-agent-code-note">Provided by your group leader or administrator.</FieldDescription>
+            }
+          </Field>
+
+          <Field data-invalid={!!emailError}>
+            <FieldLabel htmlFor="signup-email">Email address</FieldLabel>
+            <Input
+              id="signup-email"
+              type="email"
+              autoComplete="email"
+              value={email}
+              onChange={(e) => { setEmail(e.target.value); setEmailError(''); }}
+              placeholder="you@company.com"
+              aria-invalid={!!emailError}
+              aria-describedby={emailError ? 'signup-email-error' : undefined}
+            />
+            {emailError && (
+              <div>
+                <FieldError id="signup-email-error">{emailError}</FieldError>
+                {emailError.toLowerCase().includes('already') && (
+                  <Link to="/login" className="mt-1 inline-block py-1 font-medium text-primary underline underline-offset-4">Sign in instead</Link>
+                )}
               </div>
             )}
+          </Field>
 
-            {/* Full Name */}
-            <div>
-              <label className="block text-xs font-bold text-gray-500 uppercase tracking-wide mb-1.5">Full Name</label>
-              <div className="relative">
-                <User className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => { setName(e.target.value); setNameError(''); }}
-                  className={fieldClass(!!nameError)}
-                  placeholder="John Doe"
-                />
-              </div>
-              {nameError && <p className="text-xs text-red-500 mt-1">{nameError}</p>}
-            </div>
-
-            {/* Agent Code */}
-            <div>
-              <label className="block text-xs font-bold text-gray-500 uppercase tracking-wide mb-1.5">Agent Code</label>
-              <div className="relative">
-                <IdCard className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-                <input
-                  type="text"
-                  value={agentCode}
-                  onChange={(e) => { setAgentCode(e.target.value); setAgentCodeError(''); }}
-                  className={fieldClass(!!agentCodeError)}
-                  placeholder="e.g. AGT-12345"
-                />
-              </div>
-              {agentCodeError
-                ? <p className="text-xs text-red-500 mt-1">{agentCodeError}</p>
-                : <p className="text-xs text-gray-400 mt-1">Provided by your group leader or administrator.</p>
-              }
-            </div>
-
-            {/* Email */}
-            <div>
-              <label className="block text-xs font-bold text-gray-500 uppercase tracking-wide mb-1.5">Email Address</label>
-              <div className="relative">
-                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => { setEmail(e.target.value); setEmailError(''); }}
-                  className={fieldClass(!!emailError)}
-                  placeholder="you@company.com"
-                />
-              </div>
-              {emailError && (
-                <p className="text-xs text-red-500 mt-1">
-                  {emailError}{' '}
-                  {emailError.toLowerCase().includes('already') && (
-                    <button type="button" onClick={() => navigate('/login')} className="font-bold underline">Sign in instead</button>
-                  )}
-                </p>
-              )}
-            </div>
-
-            {/* Group */}
-            <div>
-              <label className="block text-xs font-bold text-gray-500 uppercase tracking-wide mb-1.5">Assign Group</label>
-              <div className="relative">
-                <Users className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-                <select
-                  value={groupId}
-                  onChange={(e) => { setGroupId(e.target.value); setGroupError(''); }}
-                  className={`${fieldClass(!!groupError)} appearance-none`}
-                >
-                  <option value="" disabled>Select your group</option>
-                  {publicGroups.map(g => (
-                    <option key={g.id} value={g.id}>{g.name}</option>
-                  ))}
-                </select>
-              </div>
-              {groupError
-                ? <p className="text-xs text-red-500 mt-1">{groupError}</p>
-                : groupsLoadError
-                  ? <p className="text-xs text-amber-600 mt-1">Could not load groups. <button type="button" onClick={fetchPublicGroups} className="underline font-medium">Retry</button></p>
-                  : <p className="text-xs text-gray-400 mt-1">Select the group assigned by your trainer.</p>
-              }
-            </div>
-
-            {/* Location */}
-            <div>
-              <label className="block text-xs font-bold text-gray-500 uppercase tracking-wide mb-1.5">Location</label>
-              <div className="relative">
-                <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-                <input
-                  type="text"
-                  value={location}
-                  onChange={(e) => { setLocation(e.target.value); setLocationError(''); }}
-                  className={fieldClass(!!locationError)}
-                  placeholder="e.g. Kuala Lumpur"
-                />
-              </div>
-              {locationError && <p className="text-xs text-red-500 mt-1">{locationError}</p>}
-            </div>
-
-            {/* Compliance Checkbox */}
-            <div className="pt-2">
-              <div className="flex items-start">
-                <div className="flex items-center h-5">
-                  <input
-                    id="compliance"
-                    type="checkbox"
-                    checked={isAgreed}
-                    onChange={(e) => setIsAgreed(e.target.checked)}
-                    className="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500"
-                  />
-                </div>
-                <div className="ml-3 text-sm">
-                  <label htmlFor="compliance" className="text-gray-600 leading-tight">
-                    I acknowledge that I have read and understood the{' '}
-                    <button type="button" onClick={() => navigate('/privacy-policy')} className="text-blue-600 font-bold hover:underline">Privacy Policy</button>,
-                    {' '}and I consent to the collection and processing of my Personal Data in accordance with the Personal Data Protection Act 2010 (Malaysia).
-                  </label>
-                </div>
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={loading || !isAgreed || rateLimited}
-              className="w-full bg-blue-600 text-white py-3.5 rounded-lg font-semibold hover:bg-blue-700 transition-all shadow-md shadow-blue-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 mt-6"
+          <Field data-invalid={!!groupError}>
+            <FieldLabel htmlFor="signup-group">Group</FieldLabel>
+            <NativeSelect
+              id="signup-group"
+              className="w-full"
+              value={groupId}
+              onChange={(e) => { setGroupId(e.target.value); setGroupError(''); }}
+              aria-invalid={!!groupError}
+              aria-describedby="signup-group-note"
             >
-              {loading ? <><Loader2 className="w-5 h-5 animate-spin" /> Creating account...</> : 'Register Account'}
-            </button>
-          </form>
+              <NativeSelectOption value="" disabled>Select your group</NativeSelectOption>
+              {publicGroups.map(g => (
+                <NativeSelectOption key={g.id} value={g.id}>{g.name}</NativeSelectOption>
+              ))}
+            </NativeSelect>
+            {groupError && <FieldError id="signup-group-note">{groupError}</FieldError>}
+            {groupsLoadError ? (
+              <div className="flex items-center justify-between gap-3">
+                <FieldError id={groupError ? undefined : 'signup-group-note'}>Could not load groups.</FieldError>
+                <Button variant="outline" size="sm" type="button" onClick={fetchPublicGroups} className="w-auto">Try again</Button>
+              </div>
+            ) : !groupError && (
+              <FieldDescription id="signup-group-note">
+                {groupsLoaded && publicGroups.length === 0
+                  ? 'There are no groups to choose from yet. Contact support for help.'
+                  : 'Select the group assigned by your trainer.'}
+              </FieldDescription>
+            )}
+          </Field>
 
-          <div className="mt-8 text-center text-sm text-gray-500">
-            <p className="mb-2">Already have an account?</p>
-            <button onClick={() => navigate('/login')} className="text-blue-600 font-bold hover:underline">
-              Sign In
-            </button>
+          <Field data-invalid={!!locationError}>
+            <FieldLabel htmlFor="signup-location">Location</FieldLabel>
+            <Input
+              id="signup-location"
+              type="text"
+              value={location}
+              onChange={(e) => { setLocation(e.target.value); setLocationError(''); }}
+              placeholder="e.g. Kuala Lumpur"
+              aria-invalid={!!locationError}
+              aria-describedby={locationError ? 'signup-location-error' : undefined}
+            />
+            <FieldError id="signup-location-error">{locationError}</FieldError>
+          </Field>
+
+          <div className="flex items-start gap-3">
+            <Checkbox id="compliance" checked={isAgreed} onCheckedChange={(checked) => setIsAgreed(checked === true)} className="mt-0.5" />
+            {/* The policy opens in its own tab, because leaving this page would empty the form. `opener` lets its Back button close that tab. */}
+            <label htmlFor="compliance" className="leading-relaxed text-muted-foreground">
+              I acknowledge that I have read and understood the{' '}
+              <Link to="/privacy-policy" target="_blank" rel="opener" className="font-medium text-primary underline underline-offset-4">Privacy Policy</Link>,
+              {' '}and I consent to the collection and processing of my Personal Data in accordance with the Personal Data Protection Act 2010 (Malaysia).
+            </label>
           </div>
 
-          <div className="mt-6 pt-6 border-t border-gray-100 text-center">
-            <p className="text-xs text-gray-400">
-              Need help?{' '}
-              <Link to="/support" className="text-blue-500 hover:text-blue-700 hover:underline font-medium">
-                Contact Support
-              </Link>
-            </p>
-          </div>
-        </div>
-      </div>
-    </div>
+          {generalError && (
+            <Alert variant="destructive" className="border-transparent bg-destructive-soft">
+              {isNetworkError ? <WifiOff aria-hidden /> : <CircleAlert aria-hidden />}
+              <AlertTitle>{isNetworkError ? 'Connection error' : 'Registration failed'}</AlertTitle>
+              <AlertDescription>{generalError}</AlertDescription>
+            </Alert>
+          )}
+
+          <Button type="submit" size="lg" disabled={loading || !isAgreed || rateLimited} className="w-full">
+            {loading ? <><Spinner /> Creating account...</> : 'Register account'}
+          </Button>
+        </FieldGroup>
+      </form>
+    </AuthShell>
   );
 };
 

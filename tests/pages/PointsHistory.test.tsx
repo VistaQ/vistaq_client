@@ -1,9 +1,5 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
-
-vi.mock('@lottiefiles/react-lottie-player', () => ({
-  Player: () => null,
-}));
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
@@ -71,21 +67,21 @@ describe('PointsHistory', () => {
     await waitFor(() => expect(container.firstChild).not.toBeNull());
   });
 
-  /** Opens the history of one category card: 0 = prospects, 1 = sales, 2 = coaching. */
+  /** Opens the history of one category: 0 = prospects, 1 = sales, 2 = coaching. */
   async function openHistory(card: number) {
     loginAs('mdrt_stars_agent');
     server.use(
       http.get(`${BASE}/agent-points`, () => HttpResponse.json(agentPointsFixture))
     );
     renderWithProviders(<PointsHistory />);
-    await userEvent.click((await screen.findAllByRole('button', { name: 'See History' }))[card]);
+    await userEvent.click((await screen.findAllByRole('button', { name: /^See history/ }))[card]);
   }
 
-  it('shows positive-points rows with a "+" prefix in a green badge', async () => {
+  it('shows positive-points rows with a "+" prefix in the success colour', async () => {
     await openHistory(0);
 
     expect(await screen.findByText('Alice Tan')).toBeInTheDocument();
-    expect(screen.getByText('+3 pts').className).toMatch(/green/);
+    expect(screen.getByText('+3 pts').className).toMatch(/text-success/);
   });
 
   it('leaves deleted prospects out of the prospect history', async () => {
@@ -101,5 +97,29 @@ describe('PointsHistory', () => {
 
     expect(await screen.findByText('Group Coaching Attended')).toBeInTheDocument();
     expect(screen.getByText('+10 pts')).toBeInTheDocument();
+  });
+
+  it('does not present a count of the latest entries as the total when there are more', async () => {
+    loginAs('mdrt_stars_agent');
+    const { data } = agentPointsFixture;
+    server.use(http.get(`${BASE}/agent-points`, () => HttpResponse.json({
+      success: true,
+      data: { ...data, pagination: { page: 1, limit: 100, total_count: 250, total_pages: 3 } },
+    })));
+
+    renderWithProviders(<PointsHistory />);
+    await userEvent.click((await screen.findAllByRole('button', { name: /^See history/i }))[0]);
+
+    expect(screen.queryByText(/activit(y|ies) recorded/)).not.toBeInTheDocument();
+    expect(screen.getByText(/from your latest 3 across all categories/)).toBeInTheDocument();
+  });
+
+  it('returns focus to the button that opened the history', async () => {
+    await openHistory(1);
+    expect(screen.getByRole('dialog', { name: 'Sales completion history' })).toBeInTheDocument();
+
+    await userEvent.keyboard('{Escape}');
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'See history for sales completion' })).toHaveFocus());
   });
 });

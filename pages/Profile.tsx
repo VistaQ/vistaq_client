@@ -1,255 +1,227 @@
-
 import React, { useState, useEffect } from 'react';
+import { toast } from 'sonner';
 import { useAuth } from '../context/AuthContext';
-import { User, Group } from '../types';
+import { User, Group, UserRole } from '../types';
 import { apiCall } from '../services/apiClient';
-import { UserCircle, Mail, IdCard, Users, Save, AlertCircle, CheckCircle, Target } from 'lucide-react';
-import { UserRole } from '../types';
+import { formatRM } from '../utils/format';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
+import { Spinner } from '@/components/ui/spinner';
+import { PageHeader } from '@/components/app/PageHeader';
+
+type FormError = { at: 'details' | 'fyct' | 'fyc' | 'targets'; message: string };
+
+const READ_ONLY = 'border-transparent bg-muted';
+
+const perMonth = (target: string) => {
+  const year = parseFloat(target);
+  return isNaN(year) ? null : `About ${formatRM(year / 12)} a month`;
+};
 
 const Profile: React.FC = () => {
   const { currentUser, updateProfile, refreshCurrentUser } = useAuth();
 
   const [groups, setGroups] = useState<Group[]>([]);
+  const [groupsState, setGroupsState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [salesTarget, setSalesTarget] = useState<string>('');   // FYCt target
-  const [fycTarget, setFycTarget]     = useState<string>('');   // FYC target
-
+  const [fycTarget, setFycTarget] = useState<string>('');       // FYC target
   const [formData, setFormData] = useState<Partial<User>>({});
-  
-  const [status, setStatus] = useState<{msg: string, type: 'success' | 'error'} | null>(null);
+  const [saving, setSaving] = useState<'details' | 'targets' | null>(null);
+  const [error, setError] = useState<FormError | null>(null);
+
+  const fetchGroups = () => {
+    setGroupsState('loading');
+    apiCall('/groups')
+      .then(res => { setGroups(Array.isArray(res.data) ? res.data : []); setGroupsState('ready'); })
+      .catch(() => setGroupsState('failed'));
+  };
 
   useEffect(() => {
-      refreshCurrentUser();
-      apiCall('/groups').then(res => setGroups(Array.isArray(res.data) ? res.data : [])).catch(() => {});
+    refreshCurrentUser();
+    fetchGroups();
   }, []);
 
+  // AuthContext replaces currentUser with a fresh copy on load, after each save and whenever the
+  // tab regains focus. Both effects watch the saved values, not the object, so a refresh that
+  // changes nothing leaves half-typed edits alone.
   useEffect(() => {
-      if (currentUser) {
-          setFormData({
-              name: currentUser.name,
-              email: currentUser.email,
-              agent_code: currentUser.agent_code || '',
-          });
-          // Targets now live on the user record. Prefer the server value; fall back to
-          // any legacy localStorage value so pre-migration targets still prefill once.
-          setSalesTarget(
-            currentUser.fyct_target != null
-              ? String(currentUser.fyct_target)
-              : (localStorage.getItem(`salesTarget_${currentUser.id}`) ?? '')
-          );
-          setFycTarget(
-            currentUser.fyc_target != null
-              ? String(currentUser.fyc_target)
-              : (localStorage.getItem(`fycTarget_${currentUser.id}`) ?? '')
-          );
-      }
-  }, [currentUser]);
+    if (!currentUser) return;
+    setFormData({
+      name: currentUser.name,
+      email: currentUser.email,
+      agent_code: currentUser.agent_code || '',
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser?.id, currentUser?.name, currentUser?.email, currentUser?.agent_code]);
+
+  useEffect(() => {
+    if (!currentUser) return;
+    // Targets now live on the user record. Prefer the server value; fall back to
+    // any legacy localStorage value so pre-migration targets still prefill once.
+    setSalesTarget(
+      currentUser.fyct_target != null
+        ? String(currentUser.fyct_target)
+        : (localStorage.getItem(`salesTarget_${currentUser.id}`) ?? '')
+    );
+    setFycTarget(
+      currentUser.fyc_target != null
+        ? String(currentUser.fyc_target)
+        : (localStorage.getItem(`fycTarget_${currentUser.id}`) ?? '')
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser?.id, currentUser?.fyct_target, currentUser?.fyc_target]);
 
   if (!currentUser) return null;
 
-  const currentGroup = groups.find(g => g.id === currentUser.group_id);
-  const groupName = currentGroup?.name || 'Unassigned';
+  const groupName = groups.find(g => g.id === currentUser.group_id)?.name
+    ?? (!currentUser.group_id || groupsState === 'ready' ? 'Unassigned' : groupsState === 'loading' ? 'Loading...' : 'Not available');
+  const groupFailed = groupsState === 'failed' && Boolean(currentUser.group_id);
 
   const handleUpdateProfile = async (e: React.FormEvent) => {
-      e.preventDefault();
-      setStatus(null);
-      
-      try {
-          await updateProfile({
-              name: formData.name,
-              email: formData.email,
-          });
-          setStatus({ msg: 'Profile updated successfully!', type: 'success' });
-      } catch (err: any) {
-          setStatus({ msg: err?.message || 'Failed to update profile.', type: 'error' });
-      }
+    e.preventDefault();
+    setError(null);
+    setSaving('details');
+    try {
+      await updateProfile({
+        name: formData.name,
+        email: formData.email,
+      });
+      toast.success('Profile updated');
+    } catch (err: any) {
+      setError({ at: 'details', message: err?.message || 'Failed to update profile.' });
+    } finally {
+      setSaving(null);
+    }
   };
 
   const canSetTarget = currentUser.role === UserRole.AGENT || currentUser.role === UserRole.GROUP_LEADER;
 
   const handleSaveTarget = async (e: React.FormEvent) => {
-      e.preventDefault();
-      setStatus(null);
-      const fyctVal = parseFloat(salesTarget.replace(/,/g, ''));
-      const fycVal  = parseFloat(fycTarget.replace(/,/g, ''));
+    e.preventDefault();
+    setError(null);
+    const fyctVal = parseFloat(salesTarget.replace(/,/g, ''));
+    const fycVal = parseFloat(fycTarget.replace(/,/g, ''));
 
-      if (isNaN(fyctVal) || fyctVal <= 0) {
-          setStatus({ msg: 'Please enter a valid FYCt target greater than 0.', type: 'error' });
-          return;
-      }
-      if (fycTarget.trim() && (isNaN(fycVal) || fycVal <= 0)) {
-          setStatus({ msg: 'Please enter a valid FYC target greater than 0, or leave it blank.', type: 'error' });
-          return;
-      }
+    if (isNaN(fyctVal) || fyctVal <= 0) {
+      setError({ at: 'fyct', message: 'Please enter a valid FYCt target greater than 0.' });
+      return;
+    }
+    if (fycTarget.trim() && (isNaN(fycVal) || fycVal <= 0)) {
+      setError({ at: 'fyc', message: 'Please enter a valid FYC target greater than 0, or leave it blank.' });
+      return;
+    }
 
-      try {
-          // Persist to the user record (server). fyc_target is null when left blank.
-          await updateProfile({
-              fyct_target: fyctVal,
-              fyc_target: fycTarget.trim() && fycVal > 0 ? fycVal : null,
-          });
-          // Clear legacy localStorage now that the server is the source of truth.
-          localStorage.removeItem(`salesTarget_${currentUser.id}`);
-          localStorage.removeItem(`fycTarget_${currentUser.id}`);
-          setStatus({ msg: 'Sales targets saved successfully!', type: 'success' });
-      } catch (err: any) {
-          setStatus({ msg: err?.message || 'Failed to save targets. Please try again.', type: 'error' });
-      }
+    setSaving('targets');
+    try {
+      // Persist to the user record (server). fyc_target is null when left blank.
+      await updateProfile({
+        fyct_target: fyctVal,
+        fyc_target: fycTarget.trim() && fycVal > 0 ? fycVal : null,
+      });
+      // Clear legacy localStorage now that the server is the source of truth.
+      localStorage.removeItem(`salesTarget_${currentUser.id}`);
+      localStorage.removeItem(`fycTarget_${currentUser.id}`);
+      toast.success('Targets saved');
+    } catch (err: any) {
+      setError({ at: 'targets', message: err?.message || 'Failed to save targets. Please try again.' });
+    } finally {
+      setSaving(null);
+    }
   };
 
+  const errorAt = (at: FormError['at']) => (error?.at === at ? error.message : undefined);
+
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
-       <div className="flex justify-between items-center">
-          <div>
-             <h1 className="text-2xl font-bold text-gray-900">My Profile</h1>
-             <p className="text-sm text-gray-500">Manage your account settings and preferences.</p>
-          </div>
-       </div>
+    <div className="flex max-w-3xl flex-col gap-6">
+      <PageHeader title="My profile" />
 
-       {status && (
-           <div className={`p-4 rounded-lg flex items-center ${
-               status.type === 'success' ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'
-           }`}>
-               {status.type === 'success' ? <CheckCircle className="w-5 h-5 mr-2" /> : <AlertCircle className="w-5 h-5 mr-2" />}
-               {status.msg}
-           </div>
-       )}
+      <Card>
+        <CardHeader>
+          <CardTitle role="heading" aria-level={2}>Personal details</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleUpdateProfile}>
+            <FieldGroup>
+              <div className="grid items-start gap-5 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel htmlFor="profile-name">Full name</FieldLabel>
+                  <Input id="profile-name" type="text" autoComplete="name" value={formData.name || ''} onChange={e => setFormData({ ...formData, name: e.target.value })} />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="profile-email">Email address</FieldLabel>
+                  <Input id="profile-email" type="email" autoComplete="email" value={formData.email || ''} onChange={e => setFormData({ ...formData, email: e.target.value })} aria-describedby="profile-email-hint" />
+                  <FieldDescription id="profile-email-hint">Your sign-in codes are sent to this address.</FieldDescription>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="profile-code">Agent code</FieldLabel>
+                  <Input id="profile-code" type="text" readOnly value={formData.agent_code || 'None'} className={READ_ONLY} aria-describedby="profile-code-hint" />
+                  <FieldDescription id="profile-code-hint">Only an administrator can change this.</FieldDescription>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="profile-group">Group</FieldLabel>
+                  <Input id="profile-group" type="text" readOnly value={groupName} className={READ_ONLY} aria-describedby="profile-group-hint" />
+                  {groupFailed ? (
+                    <div className="flex items-center justify-between gap-3">
+                      <FieldError id="profile-group-hint">Your group didn't load.</FieldError>
+                      <Button variant="outline" size="sm" type="button" onClick={fetchGroups}>Try again</Button>
+                    </div>
+                  ) : (
+                    <FieldDescription id="profile-group-hint">Only an administrator can change this.</FieldDescription>
+                  )}
+                </Field>
+              </div>
+              <FieldError>{errorAt('details')}</FieldError>
+              <div>
+                <Button type="submit" disabled={saving !== null}>{saving === 'details' && <Spinner />} Save changes</Button>
+              </div>
+            </FieldGroup>
+          </form>
+        </CardContent>
+      </Card>
 
-       {/* General Information */}
-       <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
-           <h3 className="text-lg font-bold text-gray-800 mb-6 flex items-center border-b pb-2">
-               <UserCircle className="w-5 h-5 mr-2 text-blue-600" />
-               Personal Information
-           </h3>
-           
-           <form onSubmit={handleUpdateProfile} className="space-y-4">
-               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                   <div>
-                       <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Full Name</label>
-                       <div className="relative">
-                           <UserCircle className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-                           <input 
-                               type="text"
-                               value={formData.name || ''}
-                               onChange={e => setFormData({...formData, name: e.target.value})}
-                               className="block w-full pl-10 bg-gray-50 border-gray-300 text-gray-900 rounded-lg border p-2.5 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:border-blue-500"
-                           />
-                       </div>
-                   </div>
-
-                   <div>
-                       <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Email Address</label>
-                       <div className="relative">
-                           <Mail className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-                           <input
-                               type="email"
-                               value={formData.email || ''}
-                               onChange={e => setFormData({...formData, email: e.target.value})}
-                               className="block w-full pl-10 bg-gray-50 border-gray-300 text-gray-900 rounded-lg border p-2.5 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:border-blue-500"
-                           />
-                       </div>
-                       <p className="text-xs text-gray-400 mt-1">Your sign-in codes are sent to this address.</p>
-                   </div>
-
-                   <div>
-                       <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Agent Code</label>
-                       <div className="relative">
-                           <IdCard className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-                           <input
-                               type="text"
-                               value={formData.agent_code || ''}
-                               readOnly
-                               className="block w-full pl-10 bg-gray-100 border-gray-200 text-gray-500 rounded-lg border p-2.5 cursor-not-allowed"
-                           />
-                       </div>
-                       <p className="text-xs text-gray-400 mt-1">Agent code can only be changed by an administrator.</p>
-                   </div>
-
-                   <div>
-                       <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Assigned Group</label>
-                       <div className="relative">
-                           <Users className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5" />
-                           <input
-                               type="text"
-                               disabled
-                               value={groupName}
-                               className="block w-full pl-10 bg-gray-100 border-gray-200 text-gray-500 rounded-lg border p-2.5 cursor-not-allowed"
-                           />
-                       </div>
-                       <p className="text-xs text-gray-400 mt-1">Group assignment can only be changed by an administrator.</p>
-                   </div>
-               </div>
-
-               <div className="pt-2">
-                   <button type="submit" className="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 flex items-center shadow-sm font-medium">
-                       <Save className="w-4 h-4 mr-2" /> Save Changes
-                   </button>
-               </div>
-           </form>
-       </div>
-
-       {/* Sales Targets — Agent & Group Leader only */}
-       {canSetTarget && (
-           <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
-               <h3 className="text-lg font-bold text-gray-800 mb-1 flex items-center border-b pb-2">
-                   <Target className="w-5 h-5 mr-2 text-green-600" />
-                   Annual Sales Targets
-               </h3>
-               <p className="text-sm text-gray-500 mb-5 mt-3">
-                   Set your personal annual FYCt and FYC targets in RM. These figures drive the progress bars, shortage calculations, and statistics on your Sales Report and Dashboard.
-               </p>
-               <form onSubmit={handleSaveTarget} className="space-y-4">
-                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                       {/* FYCt Target */}
-                       <div>
-                           <label className="block text-xs font-bold text-gray-500 uppercase mb-1">FYCt Annual Target (RM) <span className="text-red-500">*</span></label>
-                           <div className="relative">
-                               <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 font-semibold text-sm">RM</span>
-                               <input
-                                   type="number"
-                                   value={salesTarget}
-                                   onChange={e => setSalesTarget(e.target.value)}
-                                   placeholder="e.g. 400000"
-                                   className="block w-full pl-10 bg-gray-50 border-gray-300 text-gray-900 rounded-lg border p-2.5 focus-visible:ring-2 focus-visible:ring-green-500 focus-visible:border-green-500"
-                               />
-                           </div>
-                           {salesTarget && !isNaN(parseFloat(salesTarget)) && (
-                               <p className="text-xs text-gray-400 mt-1">
-                                   ≈ RM {(parseFloat(salesTarget) / 12).toLocaleString(undefined, { maximumFractionDigits: 0 })} / month
-                               </p>
-                           )}
-                       </div>
-                       {/* FYC Target */}
-                       <div>
-                           <label className="block text-xs font-bold text-gray-500 uppercase mb-1">FYC Annual Target (RM) <span className="text-gray-400 font-normal normal-case">(optional)</span></label>
-                           <div className="relative">
-                               <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 font-semibold text-sm">RM</span>
-                               <input
-                                   type="number"
-                                   value={fycTarget}
-                                   onChange={e => setFycTarget(e.target.value)}
-                                   placeholder="e.g. 300000"
-                                   className="block w-full pl-10 bg-gray-50 border-gray-300 text-gray-900 rounded-lg border p-2.5 focus-visible:ring-2 focus-visible:ring-green-500 focus-visible:border-green-500"
-                               />
-                           </div>
-                           {fycTarget && !isNaN(parseFloat(fycTarget)) && (
-                               <p className="text-xs text-gray-400 mt-1">
-                                   ≈ RM {(parseFloat(fycTarget) / 12).toLocaleString(undefined, { maximumFractionDigits: 0 })} / month
-                               </p>
-                           )}
-                           {!fycTarget && (
-                               <p className="text-xs text-gray-400 mt-1">If blank, FYCt target is used for FYC calculations.</p>
-                           )}
-                       </div>
-                   </div>
-                   <div>
-                       <button type="submit" className="bg-green-600 text-white px-6 py-2.5 rounded-lg hover:bg-green-700 flex items-center shadow-sm font-medium whitespace-nowrap">
-                           <Save className="w-4 h-4 mr-2" /> Save Targets
-                       </button>
-                   </div>
-               </form>
-           </div>
-       )}
-
+      {canSetTarget && (
+        <Card>
+          <CardHeader>
+            <CardTitle role="heading" aria-level={2}>Annual sales targets</CardTitle>
+            <CardDescription>Your Dashboard and Sales Report measure progress and shortage against these.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form onSubmit={handleSaveTarget}>
+              <FieldGroup>
+                <div className="grid items-start gap-5 sm:grid-cols-2">
+                  <Field data-invalid={!!errorAt('fyct')}>
+                    <FieldLabel htmlFor="profile-fyct">FYCt target</FieldLabel>
+                    <InputGroup>
+                      <InputGroupAddon>RM</InputGroupAddon>
+                      <InputGroupInput id="profile-fyct" type="number" value={salesTarget} onChange={e => setSalesTarget(e.target.value)} placeholder="e.g. 400000" aria-invalid={!!errorAt('fyct')} aria-describedby="profile-fyct-hint" />
+                    </InputGroup>
+                    {errorAt('fyct')
+                      ? <FieldError id="profile-fyct-hint">{errorAt('fyct')}</FieldError>
+                      : <FieldDescription id="profile-fyct-hint">{perMonth(salesTarget) ?? 'Required'}</FieldDescription>}
+                  </Field>
+                  <Field data-invalid={!!errorAt('fyc')}>
+                    <FieldLabel htmlFor="profile-fyc">FYC target (optional)</FieldLabel>
+                    <InputGroup>
+                      <InputGroupAddon>RM</InputGroupAddon>
+                      <InputGroupInput id="profile-fyc" type="number" value={fycTarget} onChange={e => setFycTarget(e.target.value)} placeholder="e.g. 300000" aria-invalid={!!errorAt('fyc')} aria-describedby="profile-fyc-hint" />
+                    </InputGroup>
+                    {errorAt('fyc')
+                      ? <FieldError id="profile-fyc-hint">{errorAt('fyc')}</FieldError>
+                      : <FieldDescription id="profile-fyc-hint">{perMonth(fycTarget) ?? 'If blank, your FYCt target is used.'}</FieldDescription>}
+                  </Field>
+                </div>
+                <FieldError>{errorAt('targets')}</FieldError>
+                <div>
+                  <Button type="submit" disabled={saving !== null}>{saving === 'targets' && <Spinner />} Save targets</Button>
+                </div>
+              </FieldGroup>
+            </form>
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 };

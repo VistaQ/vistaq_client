@@ -1,13 +1,27 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useId } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
 import { UserRole, CoachingType, TrainingMode, CoachingSession, CoachingSessionCreateBody, CoachingSessionUpdateBody, Group, User, COACHING_TYPE_LABELS, TRAINING_MODE_LABELS } from '../types';
-import { X, Calendar as CalendarIcon, MapPin, Link as LinkIcon, Users, Check, Clock, AlertTriangle, Info } from 'lucide-react';
+import { TriangleAlert } from 'lucide-react';
+import { toast } from 'sonner';
 import { useCalendarConflicts, checkConflict } from '../hooks/useCalendarConflicts';
 import { toLocalISO } from '../utils/dateUtils';
+import { Alert, AlertTitle } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Field, FieldContent, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { Spinner } from '@/components/ui/spinner';
+import { Textarea } from '@/components/ui/textarea';
+import { SearchInput } from '@/components/app/SearchInput';
+import { cn } from '@/lib/utils';
 
 interface CreateCoachingModalProps {
     onClose: () => void;
+    /** Where the focus goes when the form closes. */
+    onCloseAutoFocus?: (e: Event) => void;
     editSession?: CoachingSession;
     groups: Group[];
     users: User[];
@@ -28,13 +42,13 @@ const backendToFrontend = (type: CoachingType): FrontendType => {
 };
 
 const SESSION_TYPE_OPTIONS: { value: FrontendType; label: string; description: string }[] = [
-    { value: 'individual_coaching', label: 'Individual Coaching', description: 'One-on-one or small group coaching with selected agents.' },
-    { value: 'group_coaching', label: 'Group Coaching', description: 'Coaching targeting one or more full groups.' },
-    { value: 'seminar', label: 'Seminar', description: 'Face to face or online seminar for groups or agents.' },
+    { value: 'individual_coaching', label: 'Individual coaching', description: 'One-on-one or a small group of selected agents.' },
+    { value: 'group_coaching', label: 'Group coaching', description: 'One or more full groups.' },
+    { value: 'seminar', label: 'Seminar', description: 'For groups, agents or both.' },
 ];
 
 // ─── Component ────────────────────────────────────────────────────────────────
-const CreateCoachingModal: React.FC<CreateCoachingModalProps> = ({ onClose, editSession, groups, users }) => {
+const CreateCoachingModal: React.FC<CreateCoachingModalProps> = ({ onClose, onCloseAutoFocus, editSession, groups, users }) => {
     const { currentUser } = useAuth();
     const { addCoachingSession, updateCoachingSession } = useData();
     const { occupiedSlots } = useCalendarConflicts();
@@ -105,6 +119,9 @@ const CreateCoachingModal: React.FC<CreateCoachingModalProps> = ({ onClose, edit
         return [];
     }, [currentUser, users, availableGroups, isAdmin, isMasterTrainer, isTrainer, isGroupLeader]);
 
+    // Trainers with several groups always pick from a list, so what they pick is what is sent.
+    const picksGroups = groupMode === 'specific' || (isTrainer && availableGroups.length !== 1);
+
     const toggleGroup = (id: string) =>
         setSelectedGroupIds(prev => prev.includes(id) ? prev.filter(g => g !== id) : [...prev, id]);
 
@@ -171,7 +188,7 @@ const CreateCoachingModal: React.FC<CreateCoachingModalProps> = ({ onClose, edit
             // Conflict check
             const { hasConflict, conflictWith } = checkConflict(
                 occupiedSlots, startDate, startTime, endTime,
-                editSession ? title : undefined
+                editSession?.title // the slot is still booked under the old title
             );
             if (hasConflict) {
                 setError(`Time slot conflicts with "${conflictWith}" in your calendar. Please choose a different date or time.`);
@@ -194,11 +211,7 @@ const CreateCoachingModal: React.FC<CreateCoachingModalProps> = ({ onClose, edit
             } else if (sessionType === 'individual_coaching') {
                 tAgents = selectedAgentIds;
             } else if (sessionType === 'group_coaching') {
-                if (groupMode === 'all') {
-                    tGroups = availableGroups.map(g => g.id);
-                } else {
-                    tGroups = selectedGroupIds;
-                }
+                tGroups = picksGroups ? selectedGroupIds : availableGroups.map(g => g.id);
             } else {
                 // Seminar — groups and/or agents
                 tGroups = selectedGroupIds;
@@ -223,6 +236,7 @@ const CreateCoachingModal: React.FC<CreateCoachingModalProps> = ({ onClose, edit
             } else {
                 await addCoachingSession(payload);
             }
+            toast.success(editSession ? 'Session saved' : 'Session created');
             onClose();
         } catch (err: any) {
             console.error('Failed to save session', err);
@@ -238,344 +252,222 @@ const CreateCoachingModal: React.FC<CreateCoachingModalProps> = ({ onClose, edit
         : sessionType === 'individual_coaching'
         ? selectedAgentIds.length > 0
         : sessionType === 'group_coaching'
-        ? (groupMode === 'all' || selectedGroupIds.length > 0)
+        ? (!picksGroups || selectedGroupIds.length > 0)
         : (selectedGroupIds.length > 0 || selectedAgentIds.length > 0); // seminar
 
     const isDisabled = isSubmitting || !title || !startDate || !startTime || !endTime
         || !!linkError || !participantsValid;
 
+    const formId = useId();
+    const id = (name: string) => `${formId}-${name}`;
+    const kind = isGroupLeader ? 'peer circle meeting' : 'session';
+    const titleExample = isGroupLeader ? 'Monthly peer circle' : SESSION_TYPE_OPTIONS.find(o => o.value === sessionType)?.label;
+
+    const changeMode = (mode: TrainingMode) => { setTrainingMode(mode); setLink(''); setLinkError(''); };
+
     return (
-        <div className="fixed inset-0 !mt-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-label={editSession ? 'Edit Session' : 'Create Session'}>
-            <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
+        <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
+            {/* Only Cancel and the close button leave the form, so a stray click or key can't lose what was typed. */}
+            <DialogContent className="sm:max-w-xl" onInteractOutside={e => e.preventDefault()} onEscapeKeyDown={e => e.preventDefault()} onCloseAutoFocus={onCloseAutoFocus}>
+                <DialogHeader>
+                    <DialogTitle>{editSession ? `Edit ${kind}` : `Create ${kind}`}</DialogTitle>
+                    <DialogDescription>{editSession ? 'Change the details of this session.' : 'Schedule a new session for your agents.'}</DialogDescription>
+                </DialogHeader>
 
-                {/* Header */}
-                <div className="flex items-center justify-between p-6 bg-gradient-to-r from-green-600 to-emerald-600">
-                    <div>
-                        <h2 className="text-xl font-bold text-white">
-                            {isGroupLeader
-                                ? (editSession ? 'Edit Peer Circle Meeting' : 'Create Peer Circle Meeting')
-                                : (editSession ? 'Edit Coaching / Training Session' : 'Create Coaching / Training Session')}
-                        </h2>
-                        <p className="text-sm text-white/70 mt-1">
-                            {editSession ? 'Modify the details of this scheduled session.' : 'Schedule a new session for your agents.'}
-                        </p>
-                    </div>
-                    <button onClick={onClose} aria-label="Close" className="p-2 text-white/70 hover:text-white rounded-lg hover:bg-white/20 transition-colors">
-                        <X className="w-5 h-5" />
-                    </button>
-                </div>
+                <DialogBody>
+                    <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-6">
+                        {!isGroupLeader && (
+                            <FieldSet>
+                                <FieldLegend variant="label">Session type</FieldLegend>
+                                <RadioGroup value={sessionType} onValueChange={v => handleTypeChange(v as FrontendType)} className="gap-3">
+                                    {SESSION_TYPE_OPTIONS.map(o => (
+                                        <Choice key={o.value} id={id(o.value)} value={o.value} label={o.label}>{o.description}</Choice>
+                                    ))}
+                                </RadioGroup>
+                            </FieldSet>
+                        )}
 
-                <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-6">
+                        <Field>
+                            <FieldLabel htmlFor={id('title')}>Title</FieldLabel>
+                            <Input id={id('title')} required value={title} onChange={e => setTitle(e.target.value)} placeholder={`e.g. ${titleExample}, April 2026`} />
+                        </Field>
 
-                    {/* Error */}
-                    {error && (
-                        <div className="bg-red-50 text-red-600 p-4 rounded-xl text-sm border border-red-100 flex items-start gap-2">
-                            <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                            <span>{error}</span>
-                        </div>
-                    )}
+                        <Field>
+                            <FieldLabel htmlFor={id('description')}>Description <Optional /></FieldLabel>
+                            <Textarea id={id('description')} rows={3} value={description} onChange={e => setDescription(e.target.value)} placeholder="Objectives or agenda" />
+                        </Field>
 
-                    {/* ── 1. Session Type (management only) ──────────────────── */}
-                    {!isGroupLeader && (
-                        <div className="space-y-3">
-                            <h3 className="text-sm font-semibold text-gray-900 flex items-center gap-2">
-                                <CalendarIcon className="w-4 h-4 text-blue-500" />
-                                Session Type
-                            </h3>
-                            <div className="grid grid-cols-1 gap-2">
-                                {SESSION_TYPE_OPTIONS.map(opt => (
-                                    <label
-                                        key={opt.value}
-                                        className={`flex items-start gap-3 p-3 rounded-xl border-2 cursor-pointer transition-all ${sessionType === opt.value
-                                            ? 'border-indigo-500 bg-indigo-50'
-                                            : 'border-gray-200 hover:border-gray-300 bg-white'}`}
-                                    >
-                                        <input
-                                            type="radio"
-                                            name="sessionType"
-                                            value={opt.value}
-                                            checked={sessionType === opt.value}
-                                            onChange={() => handleTypeChange(opt.value)}
-                                            className="mt-0.5 accent-indigo-600"
-                                        />
-                                        <div>
-                                            <p className={`text-sm font-semibold ${sessionType === opt.value ? 'text-indigo-700' : 'text-gray-800'}`}>{opt.label}</p>
-                                            <p className="text-xs text-gray-500">{opt.description}</p>
-                                        </div>
-                                    </label>
-                                ))}
-                            </div>
-                        </div>
-                    )}
-
-                    <hr className="border-gray-200" />
-
-                    {/* ── 2. Session Details ──────────────────────────────────── */}
-                    <div className="space-y-4">
-                        <h3 className="text-sm font-semibold text-gray-900 flex items-center gap-2">
-                            <Clock className="w-4 h-4 text-blue-500" />
-                            Session Details
-                        </h3>
-
-                        {/* Title */}
-                        <div>
-                            <label className="block text-xs font-semibold text-gray-500 uppercase mb-1">Session Title <span className="text-red-500">*</span></label>
-                            <input
-                                type="text"
-                                required
-                                value={title}
-                                onChange={e => setTitle(e.target.value)}
-                                className="block w-full bg-gray-50 border border-gray-300 text-gray-900 rounded-lg shadow-sm focus-visible:border-blue-500 focus-visible:ring-blue-500 p-2.5 text-sm"
-                                placeholder={isGroupLeader ? 'e.g. Monthly Peer Circle — April 2026' : `e.g. ${SESSION_TYPE_OPTIONS.find(o => o.value === sessionType)?.label} — April 2026`}
-                            />
+                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)]">
+                            <Field className="col-span-2 sm:col-span-1">
+                                <FieldLabel htmlFor={id('date')}>Date</FieldLabel>
+                                <Input id={id('date')} type="date" required value={startDate} onChange={e => setStartDate(e.target.value)} />
+                            </Field>
+                            <Field>
+                                <FieldLabel htmlFor={id('start')}>Start time</FieldLabel>
+                                <Input id={id('start')} type="time" required value={startTime} onChange={handleStartTimeChange} />
+                            </Field>
+                            <Field>
+                                <FieldLabel htmlFor={id('end')}>End time</FieldLabel>
+                                <Input id={id('end')} type="time" required value={endTime} onChange={e => setEndTime(e.target.value)} />
+                            </Field>
                         </div>
 
-                        {/* Description */}
-                        <div>
-                            <label className="block text-xs font-semibold text-gray-500 uppercase mb-1">Description</label>
-                            <textarea
-                                value={description}
-                                onChange={e => setDescription(e.target.value)}
-                                rows={3}
-                                className="block w-full bg-gray-50 border border-gray-300 text-gray-900 rounded-lg shadow-sm focus-visible:border-blue-500 focus-visible:ring-blue-500 p-2.5 text-sm resize-none"
-                                placeholder="Describe the objectives or agenda of this session..."
-                            />
-                        </div>
-
-                        {/* Training Mode */}
-                        <div>
-                            <label className="block text-xs font-semibold text-gray-500 uppercase mb-1">Training Mode <span className="text-red-500">*</span></label>
-                            <div className="flex gap-3">
-                                <button type="button"
-                                    onClick={() => { setTrainingMode('online'); setLink(''); setLinkError(''); }}
-                                    className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg border text-sm font-semibold transition-colors ${trainingMode === 'online' ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-gray-300 text-gray-600 hover:bg-gray-50'}`}>
-                                    <LinkIcon className="w-4 h-4" /> Online
-                                </button>
-                                <button type="button"
-                                    onClick={() => { setTrainingMode('face_to_face'); setLink(''); setLinkError(''); }}
-                                    className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg border text-sm font-semibold transition-colors ${trainingMode === 'face_to_face' ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-gray-300 text-gray-600 hover:bg-gray-50'}`}>
-                                    <MapPin className="w-4 h-4" /> Face to Face
-                                </button>
-                            </div>
-                        </div>
-
-                        {/* Date / Time row — same for all session types */}
-                        <div>
-                            <label className="block text-xs font-semibold text-gray-500 uppercase mb-1">
-                                Date & Time <span className="text-red-500">*</span>
-                            </label>
-                            <div className="grid grid-cols-3 gap-3">
-                                <div>
-                                    <input type="date" required value={startDate} onChange={e => setStartDate(e.target.value)}
-                                        className="block w-full bg-gray-50 border border-gray-300 text-gray-900 rounded-lg shadow-sm focus-visible:border-blue-500 focus-visible:ring-blue-500 p-2.5 text-sm" />
-                                    <p className="text-[10px] text-gray-400 mt-1 text-center">Date</p>
-                                </div>
-                                <div>
-                                    <input type="time" required value={startTime} onChange={handleStartTimeChange}
-                                        className="block w-full bg-gray-50 border border-gray-300 text-gray-900 rounded-lg shadow-sm focus-visible:border-blue-500 focus-visible:ring-blue-500 p-2.5 text-sm" />
-                                    <p className="text-[10px] text-gray-400 mt-1 text-center">Start Time</p>
-                                </div>
-                                <div>
-                                    <input type="time" required value={endTime} onChange={e => setEndTime(e.target.value)}
-                                        className="block w-full bg-gray-50 border border-gray-300 text-gray-900 rounded-lg shadow-sm focus-visible:border-blue-500 focus-visible:ring-blue-500 p-2.5 text-sm" />
-                                    <p className="text-[10px] text-gray-400 mt-1 text-center">End Time</p>
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* URL input */}
-                        <div>
-                            <label className="block text-xs font-semibold text-gray-500 uppercase mb-1">
-                                {trainingMode === 'online' ? 'Meeting URL' : 'Google Maps or Waze Link'}
-                            </label>
-                            <div className="relative">
-                                {trainingMode === 'online'
-                                    ? <LinkIcon className={`absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 ${linkError ? 'text-red-400' : 'text-gray-400'}`} />
-                                    : <MapPin className={`absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 ${linkError ? 'text-red-400' : 'text-gray-400'}`} />
-                                }
-                                <input
+                        <FieldSet>
+                            <FieldLegend variant="label">Training mode</FieldLegend>
+                            <RadioGroup value={trainingMode} onValueChange={v => changeMode(v as TrainingMode)} className="flex flex-wrap gap-x-6 gap-y-3">
+                                <Choice id={id('online')} value="online" label="Online" className="w-auto" />
+                                <Choice id={id('face')} value="face_to_face" label="Face to face" className="w-auto" />
+                            </RadioGroup>
+                            <Field data-invalid={linkError ? true : undefined}>
+                                <FieldLabel htmlFor={id('link')}>{trainingMode === 'online' ? 'Meeting URL' : 'Google Maps or Waze link'} <Optional /></FieldLabel>
+                                <Input
+                                    id={id('link')}
                                     type="url"
                                     value={link}
                                     onChange={e => { setLink(e.target.value); setLinkError(''); }}
                                     onBlur={e => validateLink(e.target.value)}
-                                    placeholder={trainingMode === 'online'
-                                        ? 'https://zoom.us/j/... or https://meet.google.com/...'
-                                        : 'https://maps.google.com/... or https://waze.com/...'}
-                                    className={`block w-full bg-gray-50 border text-gray-900 rounded-lg shadow-sm focus-visible:ring-2 pl-9 p-2.5 text-sm ${linkError ? 'border-red-400 focus-visible:border-red-500 focus-visible:ring-red-200' : 'border-gray-300 focus-visible:border-blue-500 focus-visible:ring-blue-200'}`}
+                                    aria-invalid={linkError ? true : undefined}
+                                    aria-describedby={linkError ? id('link-error') : undefined}
+                                    placeholder={trainingMode === 'online' ? 'https://meet.google.com/...' : 'https://maps.google.com/...'}
                                 />
-                            </div>
-                            {linkError && <p className="text-xs text-red-500 mt-1">{linkError}</p>}
-                        </div>
-                    </div>
+                                <FieldError id={id('link-error')}>{linkError}</FieldError>
+                            </Field>
+                        </FieldSet>
 
-                    <hr className="border-gray-200" />
+                        <FieldSet>
+                            <FieldLegend variant="label">Participants</FieldLegend>
 
-                    {/* ── 3. Participants ─────────────────────────────────────── */}
-                    <div className="space-y-4">
-                        <h3 className="text-sm font-semibold text-gray-900 flex items-center gap-2">
-                            <Users className="w-4 h-4 text-purple-500" />
-                            Participants
-                        </h3>
-                        <p className="text-xs text-gray-500">Select the groups or agents to invite to this session.</p>
+                            {/* Group leader: a peer circle of agents from their own group */}
+                            {isGroupLeader && (
+                                <>
+                                    <RadioGroup value={peerMode} onValueChange={v => { setPeerMode(v as 'all' | 'specific'); if (v === 'all') setSelectedAgentIds([]); }} className="gap-3">
+                                        <Choice id={id('peer-all')} value="all" label="All my agents">{count(availableAgents.length, 'agent')} in your group will be invited.</Choice>
+                                        <Choice id={id('peer-some')} value="specific" label="Specific agents" />
+                                    </RadioGroup>
+                                    {peerMode === 'specific' && (
+                                        <AgentChecklist agents={availableAgents} selected={selectedAgentIds} onToggle={toggleAgent} hint={`With no one selected, all ${count(availableAgents.length, 'agent')} are invited.`} />
+                                    )}
+                                </>
+                            )}
 
-                        {/* GROUP LEADER — Peer Circle (agents only) */}
-                        {isGroupLeader && (
-                            <div className="space-y-3">
-                                <div className="flex gap-2">
-                                    <ModeBtn active={peerMode === 'all'} onClick={() => { setPeerMode('all'); setSelectedAgentIds([]); }}>All My Agents</ModeBtn>
-                                    <ModeBtn active={peerMode === 'specific'} onClick={() => setPeerMode('specific')}>Specific Agents</ModeBtn>
-                                </div>
-                                {peerMode === 'all'
-                                    ? <InfoBanner>All {availableAgents.length} agent(s) in your group will be invited.</InfoBanner>
-                                    : <AgentChecklist agents={availableAgents} selected={selectedAgentIds} onToggle={toggleAgent} />
-                                }
-                            </div>
-                        )}
+                            {!isGroupLeader && sessionType === 'individual_coaching' && (
+                                <AgentChecklist agents={availableAgents} selected={selectedAgentIds} onToggle={toggleAgent} hint="Select at least one agent." />
+                            )}
 
-                        {/* INDIVIDUAL COACHING */}
-                        {!isGroupLeader && sessionType === 'individual_coaching' && (
-                            <div>
-                                <p className="text-xs text-gray-500 mb-3">Select the agents to invite to this individual coaching session.</p>
-                                <AgentChecklist agents={availableAgents} selected={selectedAgentIds} onToggle={toggleAgent} />
-                                {selectedAgentIds.length === 0 && (
-                                    <p className="text-xs text-red-500 mt-1">Please select at least one agent.</p>
-                                )}
-                            </div>
-                        )}
-
-                        {/* GROUP COACHING */}
-                        {!isGroupLeader && sessionType === 'group_coaching' && (
-                            <div className="space-y-3">
-                                {(isAdmin || isMasterTrainer) ? (
+                            {!isGroupLeader && sessionType === 'group_coaching' && (
+                                (isAdmin || isMasterTrainer) ? (
                                     <>
-                                        <div className="flex gap-2">
-                                            <ModeBtn active={groupMode === 'all'} onClick={() => setGroupMode('all')}>All Groups</ModeBtn>
-                                            <ModeBtn active={groupMode === 'specific'} onClick={() => setGroupMode('specific')}>Specific Groups</ModeBtn>
-                                        </div>
-                                        {groupMode === 'specific'
-                                            ? <GroupChecklist groups={availableGroups} selected={selectedGroupIds} onToggle={toggleGroup} />
-                                            : <InfoBanner>All {availableGroups.length} group(s) will be included in this session.</InfoBanner>
-                                        }
+                                        <RadioGroup value={groupMode} onValueChange={v => setGroupMode(v as 'all' | 'specific')} className="gap-3">
+                                            <Choice id={id('groups-all')} value="all" label="All groups">{count(availableGroups.length, 'group')} will be included.</Choice>
+                                            <Choice id={id('groups-some')} value="specific" label="Specific groups" />
+                                        </RadioGroup>
+                                        {groupMode === 'specific' && <GroupChecklist groups={availableGroups} selected={selectedGroupIds} onToggle={toggleGroup} hint="Select at least one group." />}
                                     </>
                                 ) : availableGroups.length === 1 ? (
-                                    /* Trainer with one group — auto-selected */
-                                    <InfoBanner>This session will be assigned to all agents in <strong>{availableGroups[0].name}</strong>.</InfoBanner>
+                                    <p className="text-sm text-muted-foreground">All agents in <strong className="font-medium text-foreground">{availableGroups[0].name}</strong> will be invited.</p>
                                 ) : (
-                                    /* Trainer with multiple groups — let them pick */
-                                    <>
-                                        <p className="text-xs text-gray-500">Select which group(s) to target:</p>
-                                        <GroupChecklist groups={availableGroups} selected={selectedGroupIds} onToggle={toggleGroup} />
-                                        {selectedGroupIds.length === 0 && (
-                                            <p className="text-xs text-red-500">Please select at least one group.</p>
-                                        )}
-                                    </>
-                                )}
-                            </div>
-                        )}
+                                    <GroupChecklist groups={availableGroups} selected={selectedGroupIds} onToggle={toggleGroup} hint="Select at least one group." />
+                                )
+                            )}
 
-                        {/* SEMINAR */}
-                        {!isGroupLeader && sessionType === 'seminar' && (
-                            <div className="space-y-4">
-                                <div>
-                                    <p className="text-xs font-bold text-gray-700 uppercase tracking-wide mb-2">Groups</p>
-                                    <GroupChecklist groups={availableGroups} selected={selectedGroupIds} onToggle={toggleGroup} />
-                                </div>
-                                <div>
-                                    <p className="text-xs font-bold text-gray-700 uppercase tracking-wide mb-2">Individual Agents <span className="text-gray-400 font-normal normal-case">(optional)</span></p>
-                                    <AgentChecklist agents={availableAgents} selected={selectedAgentIds} onToggle={toggleAgent} />
-                                </div>
-                                {selectedGroupIds.length === 0 && selectedAgentIds.length === 0 && (
-                                    <InfoBanner variant="warn">Please select at least one group or agent.</InfoBanner>
-                                )}
-                            </div>
-                        )}
+                            {!isGroupLeader && sessionType === 'seminar' && (
+                                <>
+                                    <GroupChecklist title="Groups" groups={availableGroups} selected={selectedGroupIds} onToggle={toggleGroup} hint={selectedAgentIds.length > 0 ? 'None selected' : 'Select at least one group or agent.'} />
+                                    <AgentChecklist title="Individual agents" agents={availableAgents} selected={selectedAgentIds} onToggle={toggleAgent} hint="None selected" />
+                                </>
+                            )}
+                        </FieldSet>
+                    </form>
+                </DialogBody>
+
+                {/* Beside the buttons, so it is seen wherever the form is scrolled to. */}
+                {error && (
+                    <div className="shrink-0 px-5 pt-3 pb-4">
+                        <Alert variant="destructive"><TriangleAlert aria-hidden /><AlertTitle className="font-normal">{error}</AlertTitle></Alert>
                     </div>
-                </form>
+                )}
 
-                {/* Footer */}
-                <div className="p-6 border-t border-gray-100 bg-gray-50 flex justify-end gap-3">
-                    <button type="button" onClick={onClose}
-                        className="px-5 py-2.5 text-sm font-medium text-gray-600 hover:text-gray-900 bg-white border border-gray-300 hover:bg-gray-50 rounded-xl transition-all">
-                        Cancel
-                    </button>
-                    <button
-                        onClick={handleSubmit}
-                        disabled={isDisabled}
-                        className="flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition-all shadow-md shadow-blue-500/20 disabled:opacity-50 disabled:cursor-not-allowed">
-                        {isSubmitting
-                            ? <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                            : <Check className="w-5 h-5" />}
-                        {editSession ? 'Save Changes' : 'Create Session'}
-                    </button>
-                </div>
-            </div>
-        </div>
+                <DialogFooter>
+                    <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+                    <Button type="button" onClick={handleSubmit} disabled={isDisabled}>
+                        {isSubmitting && <Spinner aria-hidden />}
+                        {editSession ? 'Save changes' : `Create ${kind}`}
+                    </Button>
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
     );
 };
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
-const ModeBtn: React.FC<{ active: boolean; onClick: () => void; children: React.ReactNode }> = ({ active, onClick, children }) => (
-    <button type="button" onClick={onClick}
-        className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${active
-            ? 'bg-purple-100 text-purple-700 border border-purple-200'
-            : 'bg-white text-gray-600 border border-gray-300 hover:bg-gray-50'}`}>
-        {children}
-    </button>
+const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+
+const Optional = () => <span className="font-normal text-muted-foreground">(optional)</span>;
+
+const Choice: React.FC<{ id: string; value: string; label: string; className?: string; children?: React.ReactNode }> = ({ id, value, label, className, children }) => (
+    <Field orientation="horizontal" className={className}>
+        <RadioGroupItem id={id} value={value} aria-describedby={children ? `${id}-about` : undefined} />
+        <FieldContent>
+            <FieldLabel htmlFor={id} className="font-normal">{label}</FieldLabel>
+            {children && <p id={`${id}-about`} className="text-sm text-muted-foreground">{children}</p>}
+        </FieldContent>
+    </Field>
 );
 
-const InfoBanner: React.FC<{ children: React.ReactNode; variant?: 'info' | 'warn' }> = ({ children, variant = 'info' }) => (
-    <div className={`flex items-start gap-2 p-3 rounded-xl text-sm ${variant === 'warn' ? 'bg-amber-50 border border-amber-200 text-amber-700' : 'bg-blue-50 border border-blue-200 text-blue-700'}`}>
-        <Info className="w-4 h-4 flex-shrink-0 mt-0.5" />
-        <span>{children}</span>
-    </div>
+interface ChecklistProps {
+    /** Shown above the list when a form has more than one. */
+    title?: string;
+    selected: string[];
+    onToggle: (id: string) => void;
+    /** What to do, or what happens, while nothing is selected. */
+    hint: string;
+}
+
+const Checklist: React.FC<ChecklistProps & { label: string; empty: string; items: { id: string; name: string; note?: string }[]; search?: React.ReactNode }> = ({ title, label, items, empty, search, selected, onToggle, hint }) => {
+    const listId = useId();
+    return (
+        <div className="flex flex-col gap-2">
+            <div className="flex items-baseline justify-between gap-3 text-sm">
+                {title && <p className="font-medium">{title}</p>}
+                <p role="status" className="text-muted-foreground tabular-nums">{selected.length > 0 ? `${selected.length} selected` : hint}</p>
+            </div>
+            {search}
+            <div role="group" aria-label={label} className="max-h-56 divide-y overflow-y-auto rounded-lg border">
+                {items.length === 0 && <p className="px-3 py-4 text-sm text-muted-foreground">{empty}</p>}
+                {items.map(item => (
+                    <label key={item.id} htmlFor={`${listId}-${item.id}`} className={cn('flex cursor-pointer items-center gap-3 px-3 py-2 text-sm transition-colors hover:bg-muted pointer-coarse:min-h-11', selected.includes(item.id) && 'bg-muted/60')}>
+                        <Checkbox id={`${listId}-${item.id}`} checked={selected.includes(item.id)} onCheckedChange={() => onToggle(item.id)} />
+                        <span className="min-w-0 flex-1 wrap-break-word">{item.name}</span>
+                        {item.note && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{item.note}</span>}
+                    </label>
+                ))}
+            </div>
+        </div>
+    );
+};
+
+const GroupChecklist: React.FC<ChecklistProps & { groups: Group[] }> = ({ groups, ...props }) => (
+    <Checklist {...props} label="Groups" empty="No groups available." items={groups.map(g => ({ id: g.id, name: g.name }))} />
 );
 
-const GroupChecklist: React.FC<{ groups: any[]; selected: string[]; onToggle: (id: string) => void }> = ({ groups, selected, onToggle }) => (
-    <div className="p-3 bg-gray-50 rounded-xl border border-gray-200 grid grid-cols-2 gap-2 max-h-40 overflow-y-auto">
-        {groups.length === 0 && <p className="text-sm text-gray-400 col-span-2">No groups available.</p>}
-        {groups.map(g => (
-            <label key={g.id} className="flex items-center gap-2 p-2 hover:bg-white rounded-lg cursor-pointer transition-colors border border-transparent hover:border-gray-200">
-                <input type="checkbox" className="rounded border-gray-300 text-purple-600 focus:ring-purple-500"
-                    checked={selected.includes(g.id)} onChange={() => onToggle(g.id)} />
-                <span className="text-sm text-gray-800 font-medium">{g.name}</span>
-            </label>
-        ))}
-    </div>
-);
-
-const AgentChecklist: React.FC<{ agents: any[]; selected: string[]; onToggle: (id: string) => void }> = ({ agents, selected, onToggle }) => {
+const AgentChecklist: React.FC<ChecklistProps & { agents: User[] }> = ({ agents, ...props }) => {
     const [searchTerm, setSearchTerm] = useState('');
     const term = searchTerm.toLowerCase();
-    const filteredAgents = agents.filter(a =>
+    const found = agents.filter(a =>
         a.name?.toLowerCase().includes(term) ||
         a.agent_code?.toLowerCase().includes(term) ||
         a.id?.toLowerCase().includes(term)
     );
 
     return (
-        <div className="space-y-2">
-            <input
-                type="text"
-                placeholder="Search by name or agent code..."
-                value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 transition-colors bg-white"
-            />
-            <div className="p-3 bg-gray-50 rounded-xl border border-gray-200 grid grid-cols-2 gap-2 max-h-48 overflow-y-auto">
-                {filteredAgents.length === 0 && <p className="text-sm text-gray-400 col-span-2">No agents found.</p>}
-                {filteredAgents.map(a => (
-                    <label key={a.id} className="flex items-center gap-2 p-2 hover:bg-white rounded-lg cursor-pointer transition-colors border border-transparent hover:border-gray-200">
-                        <input type="checkbox" className="rounded border-gray-300 text-purple-600 focus:ring-purple-500"
-                            checked={selected.includes(a.id)} onChange={() => onToggle(a.id)} />
-                        <div className="flex flex-col min-w-0">
-                            <span className="text-sm text-gray-900 font-medium truncate">{a.name}</span>
-                            <span className="text-[10px] text-gray-400">{a.agent_code || a.role}</span>
-                        </div>
-                    </label>
-                ))}
-            </div>
-        </div>
+        <Checklist
+            {...props}
+            label="Agents"
+            empty="No agents found."
+            items={found.map(a => ({ id: a.id, name: a.name, note: a.agent_code || a.role }))}
+            search={<SearchInput label="Search agents" placeholder="Search by name or agent code" value={searchTerm} onChange={e => setSearchTerm(e.target.value)} />}
+        />
     );
 };
 

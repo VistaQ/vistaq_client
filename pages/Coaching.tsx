@@ -1,769 +1,589 @@
-
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { ChevronDown, CircleCheck, Ellipsis, GraduationCap, Pencil, Plus, X } from 'lucide-react';
+import { toast } from 'sonner';
 import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
-import { UserRole, Group, User, COACHING_TYPE_LABELS, TRAINING_MODE_LABELS } from '../types';
-import { apiCall } from '../services/apiClient';
 import {
-    MessageSquarePlus, CalendarDays, MapPin, Users, CheckCircle2, Clock,
-    XCircle, Info, AlignLeft, Edit2, LogIn, Loader2, AlertCircle,
-    LayoutList, LayoutGrid, ChevronDown, X,
-} from 'lucide-react';
-import CreateCoachingModal from '../components/CreateCoachingModal';
-import { CoachingSession, CoachingSessionDetail, CoachingAttendance, PointConfig } from '../types';
+  COACHING_TYPE_LABELS, CoachingAttendance, CoachingSession, CoachingSessionDetail, Group, PointConfig, TRAINING_MODE_LABELS, User, UserRole,
+} from '../types';
+import { apiCall } from '../services/apiClient';
 import { DEFAULT_POINT_CONFIG } from '../services/points';
+import CreateCoachingModal from '../components/CreateCoachingModal';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Spinner } from '@/components/ui/spinner';
+import { PageHeader } from '@/components/app/PageHeader';
+import { PersonAvatar } from '@/components/app/PersonAvatar';
+import { Segmented } from '@/components/app/Segmented';
+import { EmptyState, LoadError } from '@/components/app/states';
+import { cn } from '@/lib/utils';
 
-// ─── Timing helpers (±2 hour window) ─────────────────────────────────────────
+// ─── Join window: 2 hours before the start to 2 hours after the end ──────────
 
-const JOIN_WINDOW_BEFORE_MS = 2 * 60 * 60 * 1000; // 2 hours before start
-const JOIN_WINDOW_AFTER_MS  = 2 * 60 * 60 * 1000; // 2 hours after end
+const HOUR_MS = 60 * 60 * 1000;
+const JOIN_WINDOW_MS = 2 * HOUR_MS;
 
-const getJoinWindowStart = (session: CoachingSession): Date =>
-    new Date(new Date(session.start_date).getTime() - JOIN_WINDOW_BEFORE_MS);
+const joinOpensAt = (s: CoachingSession) => new Date(new Date(s.start_date).getTime() - JOIN_WINDOW_MS);
+const joinClosesAt = (s: CoachingSession) => new Date(new Date(s.end_date ?? s.start_date).getTime() + JOIN_WINDOW_MS);
+const isSessionEnded = (s: CoachingSession, now = new Date()) => now >= joinClosesAt(s);
 
-const getJoinWindowEnd = (session: CoachingSession): Date =>
-    new Date(new Date(session.end_date ?? session.start_date).getTime() + JOIN_WINDOW_AFTER_MS);
+type Phase = 'open' | 'upcoming' | 'past';
 
-const isJoinWindowOpen = (session: CoachingSession): boolean => {
-    try {
-        const now = new Date();
-        return now >= getJoinWindowStart(session) && now < getJoinWindowEnd(session);
-    } catch { return false; }
+/** Which part of the list a session belongs to. A cancelled session can't be joined, so it goes by its start. */
+const phaseOf = (s: CoachingSession, now: Date): Phase => {
+  if (s.status !== 'cancelled' && now >= joinOpensAt(s) && now < joinClosesAt(s)) return 'open';
+  return new Date(s.start_date) > now ? 'upcoming' : 'past';
 };
 
-const isSessionEnded = (session: CoachingSession): boolean => {
-    try { return new Date() >= getJoinWindowEnd(session); }
-    catch { return false; }
+// ─── Who may do what ─────────────────────────────────────────────────────────
+
+const MANAGEMENT_ROLES = [UserRole.TRAINER, UserRole.MASTER_TRAINER, UserRole.ADMIN, UserRole.GROUP_LEADER];
+
+const isParticipant = (user: User) => user.role === UserRole.AGENT || user.role === UserRole.GROUP_LEADER;
+
+const canManageSession = (user: User, creatorId: string) => {
+  if ([UserRole.ADMIN, UserRole.MASTER_TRAINER].includes(user.role)) return true;
+  if ([UserRole.TRAINER, UserRole.GROUP_LEADER].includes(user.role)) return creatorId === user.id;
+  return false;
 };
 
-const getDisplayStatus = (session: CoachingSession): { label: string; cls: string } => {
-    if (session.status === 'cancelled') return { label: '✕ Cancelled', cls: 'bg-red-100 text-red-600' };
-    if (isSessionEnded(session))        return { label: 'Ended',       cls: 'bg-gray-100 text-gray-500' };
-    if (isJoinWindowOpen(session))      return { label: 'On-going',    cls: 'bg-emerald-50 text-emerald-600' };
-    return { label: 'Upcoming', cls: 'bg-blue-50 text-blue-600' };
-};
+/** Sessions can be edited until an hour before they start. */
+const canEditSession = (user: User, s: CoachingSession) =>
+  canManageSession(user, s.created_by) && s.status !== 'cancelled' && Date.now() < new Date(s.start_date).getTime() - HOUR_MS;
 
-const formatJoinWindowStart = (session: CoachingSession): string =>
-    getJoinWindowStart(session).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+// ─── Points for joining ──────────────────────────────────────────────────────
 
-const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-const COACHING_TYPE_BADGE: Record<string, string> = {
-    individual_coaching: 'bg-blue-100 text-blue-700',
-    group_coaching:      'bg-green-100 text-green-700',
-    peer_circles:        'bg-purple-100 text-purple-700',
-    seminar:             'bg-orange-100 text-orange-700',
-};
-
-// Maps coaching_type → PointConfig key so we can show earned points
 const COACHING_POINT_KEY: Record<string, keyof PointConfig> = {
-    individual_coaching: 'coachingIndividual',
-    group_coaching:      'coachingGroup',
-    peer_circles:        'coachingPeerCircles',
-    seminar:             'coachingSeminar',
+  individual_coaching: 'coachingIndividual',
+  group_coaching: 'coachingGroup',
+  peer_circles: 'coachingPeerCircles',
+  seminar: 'coachingSeminar',
 };
 
-const getSessionPoints = (session: CoachingSession): number => {
-    const key = COACHING_POINT_KEY[session.coaching_type];
-    return key ? DEFAULT_POINT_CONFIG[key] : 10;
+const getSessionPoints = (s: CoachingSession): number => {
+  const key = COACHING_POINT_KEY[s.coaching_type];
+  return key ? DEFAULT_POINT_CONFIG[key] : 10;
 };
 
-/** Format the join window as "8 May · 9:00 AM – 1:00 PM" */
-const formatJoinWindow = (session: CoachingSession): string => {
-    const start = getJoinWindowStart(session);
-    const end   = getJoinWindowEnd(session);
-    const fmt   = (d: Date) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const dateLabel = start.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-    if (start.toDateString() === end.toDateString()) {
-        return `${dateLabel} · ${fmt(start)} – ${fmt(end)}`;
-    }
-    const endLabel = end.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-    return `${dateLabel} ${fmt(start)} – ${endLabel} ${fmt(end)}`;
+// ─── Dates and labels ────────────────────────────────────────────────────────
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+const sentenceCase = (label = '') => label.charAt(0) + label.slice(1).toLowerCase();
+
+const formatTime = (d: Date) => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+
+const formatTimeRange = (s: CoachingSession) =>
+  formatTime(new Date(s.start_date)) + (s.end_date ? `–${formatTime(new Date(s.end_date))}` : '');
+
+/** "Today", "Tomorrow", "Yesterday", then "Fri 2 Jan", with the year when it isn't this one. */
+const formatDay = (d: Date, now: Date, withYear = true): string => {
+  if (Number.isNaN(d.getTime())) return '—';
+  const midnight = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((midnight(d) - midnight(now)) / (24 * HOUR_MS));
+  if (days === 0) return 'Today';
+  if (days === 1) return 'Tomorrow';
+  if (days === -1) return 'Yesterday';
+  const year = withYear && d.getFullYear() !== now.getFullYear() ? { year: 'numeric' as const } : {};
+  return d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', ...year }).replace(',', '');
 };
 
-/** Format a millisecond duration as a human-readable countdown string */
+/** The same inside a sentence: "today", but still "Fri 2 Jan". */
+const formatDayInText = (d: Date, now: Date) => formatDay(d, now).replace(/^(Today|Tomorrow|Yesterday)$/, w => w.toLowerCase());
+
+/** "today, 11:00–16:30", or both days when the window runs past midnight. */
+const formatJoinWindow = (s: CoachingSession, now: Date): string => {
+  const [from, to] = [joinOpensAt(s), joinClosesAt(s)];
+  const sameDay = from.toDateString() === to.toDateString();
+  return `${formatDayInText(from, now)}, ${formatTime(from)}–${sameDay ? '' : `${formatDayInText(to, now)}, `}${formatTime(to)}`;
+};
+
 const formatCountdown = (ms: number): string => {
-    if (ms <= 0) return '0s';
-    const totalSec = Math.floor(ms / 1000);
-    const h = Math.floor(totalSec / 3600);
-    const m = Math.floor((totalSec % 3600) / 60);
-    const s = totalSec % 60;
-    if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m`;
-    if (m > 0) return `${m}m ${String(s).padStart(2, '0')}s`;
-    return `${s}s`;
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  const [h, m] = [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60)];
+  if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m`;
+  return m > 0 ? `${m}m` : `${seconds}s`;
 };
 
-// ─── Attendance Modal ─────────────────────────────────────────────────────────
+/** The current time, updated every second so joining opens and closes on time without a refresh. */
+const useNow = (): Date => {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return now;
+};
 
-const AttendanceModal: React.FC<{
-    session: CoachingSession;
-    onClose: () => void;
-    formatDate: (s: string) => string;
-    formatDateTime: (s: string) => string;
-}> = ({ session, onClose, formatDate, formatDateTime }) => {
-    // The session list has no attendance records, only counts, so load them when the modal opens.
-    const [attendance, setAttendance] = useState<CoachingAttendance[] | null>(null);
-    const [loadError, setLoadError]   = useState(false);
-    const [attempt, setAttempt]       = useState(0);
+// ─── Attendance list ─────────────────────────────────────────────────────────
 
-    useEffect(() => {
-        let ignore = false;
-        setLoadError(false);
-        apiCall<{ data: CoachingSessionDetail }>(`/coaching-sessions/${session.id}`)
-            .then(res => { if (!ignore) setAttendance(res.data.attendance); })
-            .catch(() => { if (!ignore) setLoadError(true); });
-        return () => { ignore = true; };
-    }, [session.id, attempt]);
-
-    const attended    = (attendance ?? []).filter(a => a.status === 'joined');
-    const notAttended = (attendance ?? []).filter(a => a.status !== 'joined');
-    const joinedCount = attendance ? attended.length : session.attendance_joined;
-    const totalCount  = attendance ? attendance.length : session.attendance_total;
-
-    useEffect(() => {
-        const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-        window.addEventListener('keydown', handler);
-        return () => window.removeEventListener('keydown', handler);
-    }, [onClose]);
-
-    return (
-        <div className="fixed inset-0 !mt-0 z-[200] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm" onClick={onClose}>
-            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[85vh] flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
-                {/* Header */}
-                <div className="p-5 border-b border-gray-100 bg-gray-50/60 flex items-start justify-between gap-4 flex-shrink-0">
-                    <div>
-                        <h3 className="font-bold text-gray-900 text-lg leading-snug">{session.title}</h3>
-                        <p className="text-sm text-gray-500 mt-0.5">
-                            {COACHING_TYPE_LABELS[session.coaching_type]} · {formatDate(session.start_date)}
-                            · {new Date(session.start_date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}
-                            –{session.end_date ? new Date(session.end_date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) : ''}
-                        </p>
-                        <p className="text-xs font-semibold text-gray-500 mt-1.5">
-                            {joinedCount} of {totalCount} attended
-                        </p>
-                    </div>
-                    <button onClick={onClose} className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors flex-shrink-0">
-                        <X className="w-4 h-4" />
-                    </button>
-                </div>
-
-                <div className="overflow-y-auto flex-1 divide-y divide-gray-100">
-                    {loadError ? (
-                        <div className="p-10 text-center text-sm">
-                            <p className="text-red-700">Could not load the attendance list.</p>
-                            <button onClick={() => setAttempt(n => n + 1)} className="mt-2 text-blue-600 font-medium hover:underline">Try again</button>
-                        </div>
-                    ) : attendance === null ? (
-                        <div className="p-10 flex items-center justify-center text-gray-400 text-sm">
-                            <Loader2 className="w-5 h-5 animate-spin mr-2" /> Loading attendance…
-                        </div>
-                    ) : attendance.length === 0 ? (
-                        <div className="p-10 text-center text-gray-400 text-sm">No agents assigned to this session.</div>
-                    ) : (
-                        <>
-                            {/* Attended */}
-                            <div className="p-5">
-                                <h4 className="text-xs font-bold text-emerald-700 uppercase tracking-wider mb-3 flex items-center gap-1.5">
-                                    <CheckCircle2 className="w-3.5 h-3.5" /> Attended ({attended.length})
-                                </h4>
-                                {attended.length === 0
-                                    ? <p className="text-sm text-gray-400 italic">No agents have logged attendance yet.</p>
-                                    : <div className="space-y-2">
-                                        {attended.map(rec => (
-                                            <div key={rec.id} className="flex items-center justify-between py-2 px-3 bg-emerald-50 border border-emerald-100 rounded-xl">
-                                                <div>
-                                                    <p className="text-sm font-semibold text-gray-900">{rec.agent_name}</p>
-                                                    <p className="text-xs text-gray-500">{rec.group_name || 'No Group'}</p>
-                                                </div>
-                                                <div className="text-right">
-                                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800 mb-0.5">
-                                                        <CheckCircle2 className="w-3 h-3 mr-1" /> Attended
-                                                    </span>
-                                                    <p className="text-xs text-gray-400">{rec.joined_at ? formatDateTime(rec.joined_at) : '—'}</p>
-                                                </div>
-                                            </div>
-                                        ))}
-                                    </div>
-                                }
-                            </div>
-
-                            {/* Not Attended */}
-                            <div className="p-5">
-                                <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-3 flex items-center gap-1.5">
-                                    <Info className="w-3.5 h-3.5" /> Not Attended ({notAttended.length})
-                                </h4>
-                                {notAttended.length === 0
-                                    ? <p className="text-sm text-gray-400 italic">All invited agents attended.</p>
-                                    : <div className="space-y-2">
-                                        {notAttended.map(rec => (
-                                            <div key={rec.id} className={`flex items-center justify-between py-2 px-3 border rounded-xl ${rec.status === 'did_not_attend' ? 'bg-amber-50 border-amber-100' : 'bg-gray-50 border-gray-100'}`}>
-                                                <div>
-                                                    <p className="text-sm font-semibold text-gray-900">{rec.agent_name}</p>
-                                                    <p className="text-xs text-gray-500">{rec.group_name || 'No Group'}</p>
-                                                </div>
-                                                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${rec.status === 'did_not_attend' ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-gray-500'}`}>
-                                                    {rec.status === 'did_not_attend' ? 'Did Not Attend' : 'Invited'}
-                                                </span>
-                                            </div>
-                                        ))}
-                                    </div>
-                                }
-                            </div>
-                        </>
-                    )}
-                </div>
+const AttendanceGroup: React.FC<{ title: string; records: CoachingAttendance[]; empty: string }> = ({ title, records, empty }) => (
+  <section>
+    <h3 className="text-sm font-semibold">{title}</h3>
+    {records.length === 0 ? <p className="mt-1 text-sm text-muted-foreground">{empty}</p> : (
+      <ul className="mt-1 divide-y">
+        {records.map(rec => (
+          <li key={rec.id} className="flex items-center gap-3 py-2.5">
+            <PersonAvatar name={rec.agent_name} />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium wrap-break-word">{rec.agent_name}</p>
+              <p className="text-xs text-muted-foreground wrap-break-word">{rec.group_name || 'No group'}</p>
             </div>
-        </div>
-    );
+            <p className="shrink-0 text-right text-xs text-muted-foreground tabular-nums">
+              {rec.status !== 'joined' ? (rec.status === 'did_not_attend' ? 'Did not attend' : 'Invited')
+                : rec.joined_at ? `Joined ${new Date(rec.joined_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : 'Joined'}
+            </p>
+          </li>
+        ))}
+      </ul>
+    )}
+  </section>
+);
+
+const AttendanceDialog: React.FC<{ session: CoachingSession; onClose: () => void; onCloseAutoFocus: (e: Event) => void }> = ({ session, onClose, onCloseAutoFocus }) => {
+  // The session list has no attendance records, only counts, so load them when the dialog opens.
+  const [attendance, setAttendance] = useState<CoachingAttendance[] | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let ignore = false;
+    setLoadError(false);
+    apiCall<{ data: CoachingSessionDetail }>(`/coaching-sessions/${session.id}`)
+      .then(res => { if (!ignore) setAttendance(res.data.attendance); })
+      .catch(() => { if (!ignore) setLoadError(true); });
+    return () => { ignore = true; };
+  }, [session.id, attempt]);
+
+  const attended = (attendance ?? []).filter(a => a.status === 'joined');
+  const notAttended = (attendance ?? []).filter(a => a.status !== 'joined');
+  const joinedCount = attendance ? attended.length : session.attendance_joined;
+  const totalCount = attendance ? attendance.length : session.attendance_total;
+
+  return (
+    <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
+      <DialogContent className="sm:max-w-lg" onCloseAutoFocus={onCloseAutoFocus}>
+        <DialogHeader>
+          <DialogTitle className="wrap-break-word">{session.title}</DialogTitle>
+          <DialogDescription>
+            {sentenceCase(COACHING_TYPE_LABELS[session.coaching_type])} · {formatDay(new Date(session.start_date), new Date())}, {formatTimeRange(session)}
+          </DialogDescription>
+          <p className="mt-1 text-sm font-semibold tabular-nums">{joinedCount} of {totalCount} attended</p>
+        </DialogHeader>
+        <DialogBody>
+          {loadError ? (
+            <LoadError title="Could not load the attendance list" onRetry={() => setAttempt(n => n + 1)} />
+          ) : attendance === null ? (
+            <div role="status" className="flex flex-col gap-3">
+              <span className="sr-only">Loading attendance</span>
+              {[0, 1, 2, 3].map(i => <Skeleton key={i} className="h-11 w-full" />)}
+            </div>
+          ) : attendance.length === 0 ? (
+            <p className="py-6 text-sm text-muted-foreground">No agents are assigned to this session.</p>
+          ) : (
+            <div className="flex flex-col gap-5">
+              <AttendanceGroup title="Attended" records={attended} empty="No one has joined yet." />
+              <AttendanceGroup title="Not attended" records={notAttended} empty="Everyone invited attended." />
+            </div>
+          )}
+        </DialogBody>
+      </DialogContent>
+    </Dialog>
+  );
 };
 
-// ─── Main Page ────────────────────────────────────────────────────────────────
+// ─── One session ─────────────────────────────────────────────────────────────
+
+interface SessionActions {
+  joiningId: string | null;
+  onJoin: (s: CoachingSession) => void;
+  /** These open a dialog. `from` is the button that gets the focus back when it closes. */
+  onAttendance: (s: CoachingSession, from: HTMLElement | null) => void;
+  onEdit: (s: CoachingSession, from: HTMLElement | null) => void;
+  onCancel: (s: CoachingSession, from: HTMLElement | null) => void;
+}
+
+/** What this session means for the person invited to it: join now, wait, or how it went. */
+const ParticipantStatus: React.FC<{ session: CoachingSession; now: Date; joining: boolean; onJoin: () => void; describedBy: string }> = ({ session, now, joining, onJoin, describedBy }) => {
+  const opens = joinOpensAt(session);
+  const closes = joinClosesAt(session);
+  const ended = now >= closes;
+  const open = now >= opens && !ended;
+
+  if (session.my_attendance === 'joined') {
+    return (
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <p className="flex items-center gap-1.5 text-sm font-medium text-success">
+          <CircleCheck className="size-4 shrink-0" aria-hidden />
+          <span className="tabular-nums">{ended ? 'Attended' : 'Joined'} · +{getSessionPoints(session)} pts</span>
+        </p>
+        {/* The way back in, for anyone whose browser blocked the new tab or who closed it. */}
+        {open && session.link && (
+          <Button asChild variant="outline" size="sm">
+            <a href={session.link} target="_blank" rel="noopener noreferrer" aria-describedby={describedBy}>{session.training_mode === 'online' ? 'Open meeting' : 'Open map'}</a>
+          </Button>
+        )}
+      </div>
+    );
+  }
+  if (ended) return <p className="text-sm text-muted-foreground">Did not attend</p>;
+  if (open) {
+    return (
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 @2xl:flex-row-reverse">
+        <Button onClick={onJoin} disabled={joining} aria-describedby={describedBy}>{joining && <Spinner aria-hidden />}Join session</Button>
+        <p className="text-sm text-muted-foreground tabular-nums">Closes in {formatCountdown(closes.getTime() - now.getTime())}</p>
+      </div>
+    );
+  }
+  const wait = opens.getTime() - now.getTime();
+  // The row already shows the session's day, so name the day only when joining opens on another one.
+  const sameDay = opens.toDateString() === new Date(session.start_date).toDateString();
+  return (
+    <p className="text-sm text-muted-foreground tabular-nums">
+      Joining opens {wait < 24 * HOUR_MS ? `in ${formatCountdown(wait)}` : sameDay ? `at ${formatTime(opens)}` : `${formatDayInText(opens, now)}, ${formatTime(opens)}`}
+    </p>
+  );
+};
+
+/** Who came, and what the session's managers can do with it. */
+const ManagerActions: React.FC<{ session: CoachingSession; phase: Phase; canEdit: boolean; describedBy: string } & Pick<SessionActions, 'onAttendance' | 'onEdit' | 'onCancel'>> = ({ session, phase, canEdit, describedBy, onAttendance, onEdit, onCancel }) => {
+  const menuButton = useRef<HTMLButtonElement>(null);
+  return (
+    <div className="flex items-center gap-2">
+      <p className="mr-auto text-sm whitespace-nowrap text-muted-foreground tabular-nums @2xl:mr-2">
+        {phase === 'upcoming'
+          ? <><span className="font-semibold text-foreground">{session.attendance_total}</span> invited</>
+          : <><span className="font-semibold text-foreground">{session.attendance_joined} of {session.attendance_total}</span> attended</>}
+      </p>
+      <Button variant="outline" size="sm" aria-describedby={describedBy} onClick={e => onAttendance(session, e.currentTarget)}>Attendance</Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button ref={menuButton} variant="ghost" size="icon-sm" aria-label={`More actions for ${session.title}`}><Ellipsis aria-hidden /></Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-44">
+          {canEdit && <DropdownMenuItem onSelect={() => onEdit(session, menuButton.current)}><Pencil aria-hidden />Edit session</DropdownMenuItem>}
+          <DropdownMenuItem variant="destructive" onSelect={() => onCancel(session, menuButton.current)}><X aria-hidden />Cancel session</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+};
+
+const SessionRow: React.FC<{ session: CoachingSession; phase: Phase; now: Date; user: User } & SessionActions> = ({ session, phase, now, user, joiningId, onJoin, onAttendance, onEdit, onCancel }) => {
+  const [expanded, setExpanded] = useState(false);
+  const id = useId();
+  const titleId = `${id}-title`;
+
+  const cancelled = session.status === 'cancelled';
+  const participant = isParticipant(user);
+  const manager = canManageSession(user, session.created_by);
+  const start = new Date(session.start_date);
+  const onNow = phase === 'open' && now >= start && now < new Date(session.end_date ?? session.start_date);
+  const showsWindow = participant && !cancelled && phase !== 'past';
+  const hasDetails = Boolean(session.description) || showsWindow;
+  const about = [sentenceCase(COACHING_TYPE_LABELS[session.coaching_type]), sentenceCase(TRAINING_MODE_LABELS[session.training_mode]), session.created_by_name && `By ${session.created_by_name}`].filter(Boolean).join(' · ');
+
+  return (
+    <li className={cn('relative grid gap-x-5 gap-y-2 px-4 py-3.5 @2xl:grid-cols-[7rem_minmax(0,1fr)_auto] @2xl:items-center', hasDetails && 'transition-colors hover:bg-muted/50')}>
+      <p className="flex gap-x-1.5 text-sm tabular-nums @2xl:flex-col @2xl:self-start">
+        <span className={cn('font-medium', cancelled && 'text-muted-foreground')}>{formatDay(start, now, phase !== 'past')}</span>
+        <span className="text-muted-foreground">{formatTimeRange(session)}</span>
+      </p>
+
+      <div className="min-w-0 @2xl:self-start">
+        <h3 id={titleId} className={cn('text-sm font-semibold wrap-break-word', cancelled && 'font-medium text-muted-foreground')}>
+          {hasDetails ? (
+            // The whole row opens the details; the buttons sit above it.
+            <button
+              type="button"
+              aria-expanded={expanded}
+              aria-controls={`${id}-details`}
+              onClick={() => setExpanded(v => !v)}
+              className="text-left outline-none after:absolute after:inset-0 focus-visible:after:ring-3 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset"
+            >
+              {session.title}
+              <ChevronDown aria-hidden className={cn('ml-1 inline size-4 text-muted-foreground transition-transform duration-150 ease-out', expanded && 'rotate-180')} />
+            </button>
+          ) : session.title}
+        </h3>
+        <p className="text-sm text-muted-foreground wrap-break-word">
+          {onNow && <span className="font-medium text-success">On now · </span>}
+          {about}
+        </p>
+      </div>
+
+      <div className="relative z-10 flex flex-col gap-2 empty:hidden @2xl:items-end">
+        {cancelled ? <Badge variant="destructive">Cancelled</Badge> : (
+          <>
+            {participant && <ParticipantStatus session={session} now={now} joining={joiningId === session.id} onJoin={() => onJoin(session)} describedBy={titleId} />}
+            {manager && <ManagerActions session={session} phase={phase} canEdit={canEditSession(user, session)} describedBy={titleId} onAttendance={onAttendance} onEdit={onEdit} onCancel={onCancel} />}
+          </>
+        )}
+      </div>
+
+      {hasDetails && (
+        <div id={`${id}-details`} hidden={!expanded} className="relative z-10 max-w-prose text-sm @2xl:col-span-2 @2xl:col-start-2">
+          {session.description && <p className="wrap-break-word whitespace-pre-line">{session.description}</p>}
+          {showsWindow && <p className={cn('text-muted-foreground tabular-nums', session.description && 'mt-1.5')}>You can join {formatJoinWindow(session, now)}.</p>}
+        </div>
+      )}
+    </li>
+  );
+};
+
+// ─── The list ────────────────────────────────────────────────────────────────
+
+type StatusFilter = 'all' | 'upcoming' | 'past';
+
+const SessionSection: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="flex flex-col gap-2.5">
+      <h2 id={id} className="text-base font-semibold">{title}</h2>
+      <Card className="@container gap-0 py-0">{children}</Card>
+    </section>
+  );
+};
+
+const SessionList: React.FC<{ sessions: CoachingSession[]; user: User } & SessionActions> = ({ sessions, user, ...actions }) => {
+  const now = useNow();
+  const [status, setStatus] = useState<StatusFilter>('all');
+  const [month, setMonth] = useState('');               // '' = all, '0' to '11'
+  const [year, setYear] = useState<number | null>(null); // null = all
+
+  const years = [...new Set(sessions.map(s => new Date(s.start_date).getFullYear()))].sort((a, b) => b - a);
+  const filtered = status !== 'all' || month !== '' || year !== null;
+  const clearFilters = () => { setStatus('all'); setMonth(''); setYear(null); };
+
+  const latestFirst = [...sessions]
+    .sort((a, b) => new Date(b.start_date).getTime() - new Date(a.start_date).getTime())
+    .filter(s => {
+      const d = new Date(s.start_date);
+      if (status === 'upcoming' && d <= now) return false;
+      if (status === 'past' && d > now) return false;
+      if (month !== '' && d.getMonth() !== parseInt(month)) return false;
+      if (year !== null && d.getFullYear() !== year) return false;
+      return true;
+    });
+
+  const inPhase = (phase: Phase) => latestFirst.filter(s => phaseOf(s, now) === phase);
+  const open = inPhase('open').reverse();
+  const upcoming = inPhase('upcoming').reverse();
+  const pastMonths: { label: string; sessions: CoachingSession[] }[] = [];
+  for (const s of inPhase('past')) {
+    const label = new Date(s.start_date).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+    const last = pastMonths[pastMonths.length - 1];
+    if (last?.label === label) last.sessions.push(s);
+    else pastMonths.push({ label, sessions: [s] });
+  }
+
+  const rows = (list: CoachingSession[], phase: Phase) => (
+    <ul className="divide-y">{list.map(s => <SessionRow key={s.id} session={s} phase={phase} now={now} user={user} {...actions} />)}</ul>
+  );
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        <Segmented<StatusFilter>
+          label="Show sessions" value={status} onChange={setStatus}
+          options={[{ value: 'all', label: 'All' }, { value: 'upcoming', label: 'Upcoming' }, { value: 'past', label: 'Past' }]}
+        />
+        <div className="flex gap-2 max-sm:w-full">
+          <NativeSelect className="max-sm:flex-1" aria-label="Month" value={month} onChange={e => setMonth(e.target.value)}>
+            <NativeSelectOption value="">All months</NativeSelectOption>
+            {MONTHS.map((m, i) => <NativeSelectOption key={m} value={String(i)}>{m}</NativeSelectOption>)}
+          </NativeSelect>
+          <NativeSelect className="max-sm:flex-1" aria-label="Year" value={year ?? ''} onChange={e => setYear(e.target.value === '' ? null : parseInt(e.target.value))}>
+            <NativeSelectOption value="">All years</NativeSelectOption>
+            {years.map(y => <NativeSelectOption key={y} value={y}>{y}</NativeSelectOption>)}
+          </NativeSelect>
+        </div>
+        <p role="status" className="text-sm text-muted-foreground tabular-nums sm:ml-auto">
+          {filtered && latestFirst.length > 0 && `Showing ${latestFirst.length} of ${sessions.length} ${sessions.length === 1 ? 'session' : 'sessions'}`}
+        </p>
+      </div>
+
+      {latestFirst.length === 0 && (
+        <Card>
+          <EmptyState icon={GraduationCap} title="No sessions found" action={<Button variant="outline" onClick={clearFilters}>Clear filters</Button>}>
+            No sessions match your current filters.
+          </EmptyState>
+        </Card>
+      )}
+      {open.length > 0 && <SessionSection title={isParticipant(user) ? 'Open to join' : 'Attendance open'}>{rows(open, 'open')}</SessionSection>}
+      {upcoming.length > 0 && <SessionSection title="Upcoming">{rows(upcoming, 'upcoming')}</SessionSection>}
+      {pastMonths.length > 0 && (
+        <SessionSection title="Past">
+          {pastMonths.map(m => (
+            <div key={m.label} className="not-first:border-t">
+              <p className="border-b bg-muted/50 px-4 py-2 text-xs font-medium text-muted-foreground">{m.label}</p>
+              {rows(m.sessions, 'past')}
+            </div>
+          ))}
+        </SessionSection>
+      )}
+    </>
+  );
+};
+
+// ─── Page ────────────────────────────────────────────────────────────────────
 
 const Coaching: React.FC = () => {
-    const { currentUser } = useAuth();
-    const { coachingSessions, updateCoachingSession, joinCoachingSession, markNonAttendees, refetchCoachingSessions, isLoadingCoaching, coachingError } = useData();
+  const { currentUser } = useAuth();
+  const { coachingSessions, updateCoachingSession, joinCoachingSession, markNonAttendees, refetchCoachingSessions, isLoadingCoaching, coachingError } = useData();
 
-    const [groups, setGroups]               = useState<Group[]>([]);
-    const [users, setUsers]                 = useState<User[]>([]);
-    const [groupsLoadError, setGroupsLoadError] = useState(false);
-    const [usersLoadError, setUsersLoadError]   = useState(false);
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [users, setUsers] = useState<User[]>([]);
+  const [groupsLoadError, setGroupsLoadError] = useState(false);
+  const [usersLoadError, setUsersLoadError] = useState(false);
+  const [asked, setAsked] = useState(false);
 
-    const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-    const [editingSession, setEditingSession]       = useState<CoachingSession | null>(null);
-    const [attendanceModal, setAttendanceModal]     = useState<CoachingSession | null>(null);
+  const [isFormOpen, setIsFormOpen] = useState(false);
+  const [editingSession, setEditingSession] = useState<CoachingSession | null>(null);
+  const [attendanceSession, setAttendanceSession] = useState<CoachingSession | null>(null);
+  const [cancelling, setCancelling] = useState<CoachingSession | null>(null);
+  const [joiningId, setJoiningId] = useState<string | null>(null);
 
-    // Live clock — updates every second to drive countdown timers
-    const [now, setNow] = useState(() => new Date());
-    useEffect(() => {
-        const id = setInterval(() => setNow(new Date()), 1000);
-        return () => clearInterval(id);
-    }, []);
+  // The dialogs open from state, so Radix doesn't know which button to give the focus back to.
+  const openedFrom = useRef<HTMLElement | null>(null);
+  const returnFocus = (e: Event) => { e.preventDefault(); openedFrom.current?.focus(); };
 
-    // Filters & view
-    const [filterStatus, setFilterStatus] = useState<'all' | 'upcoming' | 'past'>('all');
-    const [filterMonth, setFilterMonth]   = useState<string>('');   // '' = all, '0'–'11'
-    const [filterYear, setFilterYear]     = useState<number | null>(null); // null = all
-    const [viewMode, setViewMode]         = useState<'grid' | 'list'>('grid');
+  const loadGroupsAndUsers = () => {
+    setGroupsLoadError(false);
+    setUsersLoadError(false);
+    apiCall('/groups')
+      .then(res => setGroups(Array.isArray(res.data) ? res.data : []))
+      .catch(() => setGroupsLoadError(true));
+    apiCall('/users')
+      .then(res => setUsers(Array.isArray(res.data) ? res.data : []))
+      .catch(() => setUsersLoadError(true));
+  };
 
-    useEffect(() => {
-        refetchCoachingSessions();
-        apiCall('/groups')
-            .then(res => setGroups(Array.isArray(res.data) ? res.data : []))
-            .catch(() => setGroupsLoadError(true));
-        apiCall('/users')
-            .then(res => setUsers(Array.isArray(res.data) ? res.data : []))
-            .catch(() => setUsersLoadError(true));
-    }, []);
+  useEffect(() => {
+    refetchCoachingSessions().finally(() => setAsked(true));
+    loadGroupsAndUsers();
+  }, []);
 
-    if (!currentUser) return null;
+  // Auto-mark non-attendees once per session per page load.
+  const processedEndedSessions = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!currentUser) return;
+    coachingSessions.forEach(session => {
+      // Only the session's managers may mark it (the API answers 403 to anyone else), and
+      // when everyone joined there is no one to mark.
+      if (!canManageSession(currentUser, session.created_by) || session.attendance_joined >= session.attendance_total) return;
+      if (isSessionEnded(session) && session.status !== 'cancelled' && !processedEndedSessions.current.has(session.id)) {
+        processedEndedSessions.current.add(session.id);
+        markNonAttendees(session.id).catch(e => console.error('[Coaching] markNonAttendees:', e));
+      }
+    });
+  }, [coachingSessions, currentUser?.id]);
 
-    // ─── Auto-mark non-attendees once per session per page load ──────────────
-    const processedEndedSessions = useRef<Set<string>>(new Set());
-    useEffect(() => {
-        coachingSessions.forEach(session => {
-            // Only the session's managers may mark it (the API answers 403 to anyone else), and
-            // when everyone joined there is no one to mark.
-            if (!canManageSession(session.created_by) || session.attendance_joined >= session.attendance_total) return;
-            if (isSessionEnded(session) && session.status !== 'cancelled' && !processedEndedSessions.current.has(session.id)) {
-                processedEndedSessions.current.add(session.id);
-                markNonAttendees(session.id).catch(e => console.error('[Coaching] markNonAttendees:', e));
-            }
-        });
-    }, [coachingSessions]);
+  if (!currentUser) return null;
 
-    const handleJoinSession = async (sessionId: string) => {
-        const session = coachingSessions.find(s => s.id === sessionId);
-        await joinCoachingSession(sessionId);
-        if (session?.link) window.open(session.link, '_blank', 'noopener,noreferrer');
-    };
+  const isManagement = MANAGEMENT_ROLES.includes(currentUser.role);
 
-    const handleCancelSession = async (sessionId: string) => {
-        if (!window.confirm('Cancel this coaching session? Agents will be notified and the time slot will be freed.')) return;
-        await updateCoachingSession(sessionId, { status: 'cancelled' });
-    };
+  const handleJoin = async (session: CoachingSession) => {
+    setJoiningId(session.id);
+    try {
+      await joinCoachingSession(session.id);
+      if (session.link) window.open(session.link, '_blank', 'noopener,noreferrer');
+    } catch (e) {
+      console.error('[Coaching] joinCoachingSession:', e);
+      toast.error('You have not joined the session', { description: (e as Error)?.message || 'Check your connection and try again.' });
+    } finally {
+      setJoiningId(null);
+    }
+  };
 
-    // ─── Role helpers ─────────────────────────────────────────────────────────
-    const isManagement = [UserRole.TRAINER, UserRole.MASTER_TRAINER, UserRole.ADMIN, UserRole.GROUP_LEADER].includes(currentUser.role);
+  const handleCancel = async (session: CoachingSession) => {
+    try {
+      await updateCoachingSession(session.id, { status: 'cancelled' });
+      toast.success('Session cancelled');
+    } catch (e) {
+      console.error('[Coaching] updateCoachingSession:', e);
+      toast.error('The session was not cancelled', { description: (e as Error)?.message || 'Check your connection and try again.' });
+    }
+  };
 
-    const canManageSession = (creatorId: string) => {
-        if ([UserRole.ADMIN, UserRole.MASTER_TRAINER].includes(currentUser.role)) return true;
-        if ([UserRole.TRAINER, UserRole.GROUP_LEADER].includes(currentUser.role)) return creatorId === currentUser.id;
-        return false;
-    };
+  const notLoaded = groupsLoadError && usersLoadError ? 'Groups and users' : groupsLoadError ? 'Groups' : 'Users';
 
-    const canEditSession = (session: CoachingSession) => {
-        if (!canManageSession(session.created_by) || session.status === 'cancelled') return false;
-        try { return Date.now() < new Date(session.start_date).getTime() - 60 * 60 * 1000; }
-        catch { return false; }
-    };
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title="Coaching"
+        description={isManagement ? 'Schedule sessions and see who attended.' : 'Your coaching sessions. Joining from here records your attendance.'}
+        actions={isManagement && <Button onClick={e => { openedFrom.current = e.currentTarget; setIsFormOpen(true); }}><Plus aria-hidden />Create session</Button>}
+      />
 
-    // ─── Format helpers ───────────────────────────────────────────────────────
-    const formatDate = (ds: string) => {
-        const d = new Date(ds);
-        return isNaN(d.getTime()) ? '—' : d.toLocaleDateString([], { dateStyle: 'medium' });
-    };
-    const formatDateTime = (iso: string) => {
-        const d = new Date(iso);
-        return isNaN(d.getTime()) ? '—' : d.toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
-    };
-    const timeRange = (s: CoachingSession) =>
-        `${new Date(s.start_date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}–${s.end_date ? new Date(s.end_date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) : ''}`;
+      {(groupsLoadError || usersLoadError) && isManagement && (
+        <LoadError title={`${notLoaded} didn't load`} onRetry={loadGroupsAndUsers}>You need them to choose who to invite to a session.</LoadError>
+      )}
 
-    // ─── Filter & sort ────────────────────────────────────────────────────────
-    const availableYears = [...new Set(coachingSessions.map(s => new Date(s.start_date).getFullYear()))].sort((a, b) => b - a);
-
-    const filteredSessions = [...coachingSessions]
-        .sort((a, b) => new Date(b.start_date).getTime() - new Date(a.start_date).getTime())
-        .filter(s => {
-            const d = new Date(s.start_date);
-            const now = new Date();
-            if (filterStatus === 'upcoming' && d <= now) return false;
-            if (filterStatus === 'past'     && d > now)  return false;
-            if (filterMonth !== '' && d.getMonth() !== parseInt(filterMonth)) return false;
-            if (filterYear !== null && d.getFullYear() !== filterYear) return false;
-            return true;
-        });
-
-    // ─── Shared: participant action row (Join / countdown / Joined / Expired) ─
-    const ParticipantAction: React.FC<{ session: CoachingSession; compact?: boolean }> = ({ session, compact }) => {
-        const isParticipant = currentUser.role === UserRole.AGENT || currentUser.role === UserRole.GROUP_LEADER;
-        if (!isParticipant || session.status === 'cancelled') return null;
-
-        const hasJoined    = session.my_attendance === 'joined';
-
-        const windowStart  = getJoinWindowStart(session);
-        const windowEnd    = getJoinWindowEnd(session);
-        const joinOpen     = now >= windowStart && now < windowEnd;
-        const ended        = now >= windowEnd;
-
-        const msToOpen     = windowStart.getTime() - now.getTime();   // positive = not yet open
-        const msToClose    = windowEnd.getTime()   - now.getTime();   // positive = still open
-        const pts          = getSessionPoints(session);
-
-        // ── Joined ──────────────────────────────────────────────────────────
-        if (hasJoined) return (
-            <span className={`flex items-center gap-1.5 text-xs font-bold text-emerald-700 ${compact ? '' : 'mt-3 pt-3 border-t border-emerald-200'}`}>
-                <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
-                Joined · +{pts} pts
-            </span>
-        );
-
-        // ── Expired (window closed, not joined) ──────────────────────────────
-        if (ended) return (
-            <span className={`flex items-center gap-1.5 text-xs font-bold text-rose-600 ${compact ? '' : 'mt-3 pt-3 border-t border-rose-100'}`}>
-                <XCircle className="w-3.5 h-3.5 flex-shrink-0" /> Expired
-            </span>
-        );
-
-        // ── Join window is open — button + live "Closes in" timer ───────────
-        if (joinOpen) return (
-            <div className={`flex flex-col items-start gap-1 ${compact ? '' : 'mt-3 pt-3 border-t border-gray-100'}`}>
-                <button
-                    onClick={(e) => { e.stopPropagation(); handleJoinSession(session.id); }}
-                    className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors shadow-sm"
-                >
-                    <LogIn className="w-3.5 h-3.5" /> Join Session
-                </button>
-                <span className="flex items-center gap-1 text-[10px] font-semibold text-rose-500">
-                    <Clock className="w-3 h-3" /> Closes in {formatCountdown(msToClose)}
-                </span>
-            </div>
-        );
-
-        // ── Upcoming — countdown to when join window opens ───────────────────
-        return (
-            <span className={`flex items-center gap-1.5 text-xs font-medium text-gray-400 ${compact ? '' : 'mt-3 pt-3 border-t border-gray-100'}`}>
-                <Clock className="w-4 h-4 flex-shrink-0" />
-                Opens in {formatCountdown(msToOpen)}
-            </span>
-        );
-    };
-
-    // ─── Shared: management action buttons ───────────────────────────────────
-    const ManagementActions: React.FC<{ session: CoachingSession; compact?: boolean }> = ({ session, compact }) => {
-        if (!canManageSession(session.created_by) || session.status === 'cancelled') return null;
-        return (
-            <div className={`flex items-center gap-2 ${compact ? '' : 'mt-3 pt-3 border-t border-gray-100'} flex-shrink-0`}>
-                <button
-                    onClick={(e) => { e.stopPropagation(); setAttendanceModal(session); }}
-                    className="flex items-center gap-1.5 text-xs font-bold text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 px-3 py-1.5 rounded-lg transition-colors border border-indigo-200"
-                >
-                    <Users className="w-3.5 h-3.5" /> Attendance
-                </button>
-                {canEditSession(session) && (
-                    <button
-                        onClick={(e) => { e.stopPropagation(); setEditingSession(session); setIsCreateModalOpen(true); }}
-                        className="flex items-center gap-1.5 text-xs font-bold text-gray-600 hover:text-gray-700 hover:bg-gray-50 px-3 py-1.5 rounded-lg transition-colors border border-gray-200"
-                    >
-                        <Edit2 className="w-3.5 h-3.5" /> Edit
-                    </button>
-                )}
-                <button
-                    onClick={(e) => { e.stopPropagation(); handleCancelSession(session.id); }}
-                    className="flex items-center gap-1.5 text-xs font-bold text-red-600 hover:text-red-700 hover:bg-red-50 px-3 py-1.5 rounded-lg transition-colors border border-red-200"
-                >
-                    <XCircle className="w-3.5 h-3.5" /> Cancel
-                </button>
-            </div>
-        );
-    };
-
-    return (
-        <div className="space-y-6">
-            {/* Error banners */}
-            {coachingError && (
-                <div className="flex items-center gap-3 bg-red-50 border border-red-200 text-red-700 rounded-xl px-4 py-3 text-sm">
-                    <AlertCircle className="w-5 h-5 flex-shrink-0" />
-                    Failed to load coaching sessions. Check your connection and refresh the page.
-                </div>
-            )}
-            {(groupsLoadError || usersLoadError) && isManagement && (
-                <div className="flex items-center gap-3 bg-amber-50 border border-amber-200 text-amber-700 rounded-xl px-4 py-3 text-sm">
-                    <AlertCircle className="w-5 h-5 flex-shrink-0" />
-                    Could not load {groupsLoadError && usersLoadError ? 'groups and users' : groupsLoadError ? 'groups' : 'users'} for session creation. Refresh to try again.
-                </div>
-            )}
-
-            {/* Header */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div>
-                    <h1 className="text-2xl font-bold text-gray-900">Coaching & Attendance</h1>
-                    <p className="text-gray-500 mt-1">
-                        {isManagement ? 'Manage coaching sessions and track attendance.' : 'View your assigned coaching sessions below.'}
-                    </p>
-                </div>
-                {isManagement && (
-                    <button
-                        onClick={() => setIsCreateModalOpen(true)}
-                        className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 flex items-center shadow-sm text-sm font-medium"
-                    >
-                        <MessageSquarePlus className="w-4 h-4 mr-2" /> Create Session
-                    </button>
-                )}
-            </div>
-
-            {/* ── Filter Bar ── */}
-            <div className="flex flex-wrap items-center gap-3">
-                {/* Status tabs */}
-                <div className="flex gap-1 bg-gray-100 rounded-xl p-1">
-                    {(['all', 'upcoming', 'past'] as const).map(f => (
-                        <button
-                            key={f}
-                            onClick={() => setFilterStatus(f)}
-                            className={`px-4 py-1.5 rounded-lg text-sm font-semibold capitalize transition-colors ${filterStatus === f ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
-                        >
-                            {f === 'all' ? 'All' : f === 'upcoming' ? 'Upcoming' : 'Past'}
-                        </button>
-                    ))}
-                </div>
-
-                {/* Month picker */}
-                <div className="relative">
-                    <select
-                        value={filterMonth}
-                        onChange={e => setFilterMonth(e.target.value)}
-                        className="appearance-none pl-3 pr-8 py-2 text-sm font-medium bg-white border border-gray-200 rounded-xl text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
-                    >
-                        <option value="">All Months</option>
-                        {MONTH_NAMES.map((m, i) => (
-                            <option key={i} value={String(i)}>{m}</option>
-                        ))}
-                    </select>
-                    <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
-                </div>
-
-                {/* Year picker */}
-                {availableYears.length > 0 && (
-                    <div className="relative">
-                        <select
-                            value={filterYear ?? ''}
-                            onChange={e => setFilterYear(e.target.value === '' ? null : parseInt(e.target.value))}
-                            className="appearance-none pl-3 pr-8 py-2 text-sm font-medium bg-white border border-gray-200 rounded-xl text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
-                        >
-                            <option value="">All Years</option>
-                            {availableYears.map(y => (
-                                <option key={y} value={y}>{y}</option>
-                            ))}
-                        </select>
-                        <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
-                    </div>
-                )}
-
-                {/* View toggle */}
-                <div className="ml-auto flex gap-1 bg-gray-100 rounded-xl p-1">
-                    <button
-                        onClick={() => setViewMode('grid')}
-                        className={`p-2 rounded-lg transition-colors ${viewMode === 'grid' ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-400 hover:text-gray-600'}`}
-                        title="Card view"
-                    >
-                        <LayoutGrid className="w-4 h-4" />
-                    </button>
-                    <button
-                        onClick={() => setViewMode('list')}
-                        className={`p-2 rounded-lg transition-colors ${viewMode === 'list' ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-400 hover:text-gray-600'}`}
-                        title="List view"
-                    >
-                        <LayoutList className="w-4 h-4" />
-                    </button>
-                </div>
-            </div>
-
-            {/* ── Loading ── */}
-            {isLoadingCoaching ? (
-                <div className="flex items-center justify-center py-20 text-gray-400">
-                    <Loader2 className="w-8 h-8 animate-spin mr-3" />
-                    <span className="text-sm font-medium">Loading sessions…</span>
-                </div>
-            ) : filteredSessions.length === 0 ? (
-                <div className="bg-white rounded-2xl border border-gray-200 p-12 text-center shadow-sm">
-                    <div className="inline-flex items-center justify-center p-4 bg-indigo-50 text-indigo-500 rounded-full mb-4">
-                        <MessageSquarePlus className="w-8 h-8" />
-                    </div>
-                    <h3 className="text-lg font-bold text-gray-900">No Sessions Found</h3>
-                    <p className="text-gray-500 max-w-sm mx-auto mt-2">
-                        {filterStatus !== 'all' || filterMonth !== '' || filterYear !== null
-                            ? 'No sessions match your current filters. Try adjusting the filters above.'
-                            : isManagement
-                                ? "You haven't scheduled any coaching sessions yet. Click the button above to create one."
-                                : "You don't have any coaching sessions assigned right now."}
-                    </p>
-                </div>
-
-            ) : viewMode === 'list' ? (
-                /* ── LIST VIEW ───────────────────────────────────────────────── */
-                <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
-                    <div className="divide-y divide-gray-50">
-                        {filteredSessions.map(session => {
-                            const displayStatus = getDisplayStatus(session);
-                            const isCancelled   = session.status === 'cancelled';
-                            const isParticipant = currentUser.role === UserRole.AGENT || currentUser.role === UserRole.GROUP_LEADER;
-                            const hasJoined     = isParticipant && session.my_attendance === 'joined';
-                            const windowStart   = getJoinWindowStart(session);
-                            const windowEnd     = getJoinWindowEnd(session);
-                            const joinOpen      = now >= windowStart && now < windowEnd;
-                            const ended         = now >= windowEnd;
-                            const msToOpen      = windowStart.getTime() - now.getTime();
-                            const msToClose     = windowEnd.getTime()   - now.getTime();
-                            const pts           = getSessionPoints(session);
-
-                            return (
-                                <div key={session.id} className={`flex flex-col sm:flex-row sm:items-center gap-3 px-5 py-4 hover:bg-gray-50 transition-colors ${isCancelled ? 'opacity-60' : ''}`}>
-                                    {/* Status dot */}
-                                    <div className={`w-2 h-2 rounded-full flex-shrink-0 mt-1 sm:mt-0 ${
-                                        isCancelled ? 'bg-red-400' :
-                                        joinOpen ? 'bg-emerald-500' :
-                                        ended ? 'bg-gray-300' : 'bg-blue-500'
-                                    }`} />
-
-                                    {/* Main info */}
-                                    <div className="flex-1 min-w-0">
-                                        <div className="flex flex-wrap items-center gap-2 mb-0.5">
-                                            <span className={`font-semibold text-sm ${isCancelled ? 'line-through text-gray-400' : 'text-gray-900'}`}>
-                                                {session.title}
-                                            </span>
-                                            <span className={`px-2 py-0.5 text-[10px] font-bold rounded-md ${COACHING_TYPE_BADGE[session.coaching_type] || 'bg-gray-100 text-gray-600'}`}>
-                                                {COACHING_TYPE_LABELS[session.coaching_type]}
-                                            </span>
-                                            <span className={`px-2 py-0.5 text-[10px] font-bold rounded-md ${displayStatus.cls}`}>
-                                                {displayStatus.label}
-                                            </span>
-                                        </div>
-                                        <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-xs text-gray-500">
-                                            <span className="flex items-center gap-1">
-                                                <CalendarDays className="w-3 h-3" />
-                                                {formatDate(session.start_date)} · {timeRange(session)}
-                                            </span>
-                                            <span className="flex items-center gap-1">
-                                                <MapPin className="w-3 h-3" /> {TRAINING_MODE_LABELS[session.training_mode]}
-                                            </span>
-                                            <span className="flex items-center gap-1">
-                                                <Users className="w-3 h-3" /> {session.created_by_name}
-                                            </span>
-                                        </div>
-                                        {isParticipant && !isCancelled && !ended && (
-                                            <div className="flex items-center gap-1 mt-1 text-xs text-indigo-500">
-                                                <Info className="w-3 h-3 flex-shrink-0" />
-                                                Join link available: <span className="font-semibold ml-0.5">{formatJoinWindow(session)}</span>
-                                            </div>
-                                        )}
-                                    </div>
-
-                                    {/* Actions */}
-                                    <div className="flex items-center gap-2 flex-shrink-0 flex-wrap">
-                                        {/* Management buttons */}
-                                        {canManageSession(session.created_by) && !isCancelled && (
-                                            <>
-                                                <button
-                                                    onClick={() => setAttendanceModal(session)}
-                                                    className="flex items-center gap-1.5 text-xs font-bold text-indigo-600 hover:bg-indigo-50 px-3 py-1.5 rounded-lg border border-indigo-200 transition-colors"
-                                                >
-                                                    <Users className="w-3.5 h-3.5" /> Attendance
-                                                </button>
-                                                {canEditSession(session) && (
-                                                    <button
-                                                        onClick={() => { setEditingSession(session); setIsCreateModalOpen(true); }}
-                                                        className="flex items-center gap-1.5 text-xs font-bold text-gray-600 hover:bg-gray-50 px-3 py-1.5 rounded-lg border border-gray-200 transition-colors"
-                                                    >
-                                                        <Edit2 className="w-3.5 h-3.5" /> Edit
-                                                    </button>
-                                                )}
-                                                <button
-                                                    onClick={() => handleCancelSession(session.id)}
-                                                    className="flex items-center gap-1.5 text-xs font-bold text-red-500 hover:bg-red-50 px-3 py-1.5 rounded-lg border border-red-200 transition-colors"
-                                                >
-                                                    <XCircle className="w-3.5 h-3.5" /> Cancel
-                                                </button>
-                                            </>
-                                        )}
-                                        {/* Participant join */}
-                                        {isParticipant && !isCancelled && (
-                                            hasJoined ? (
-                                                <span className="flex items-center gap-1 text-xs font-bold text-emerald-700">
-                                                    <CheckCircle2 className="w-3.5 h-3.5" /> Joined · +{pts} pts
-                                                </span>
-                                            ) : ended ? (
-                                                <span className="flex items-center gap-1 text-xs font-bold text-rose-600">
-                                                    <XCircle className="w-3.5 h-3.5" /> Expired
-                                                </span>
-                                            ) : joinOpen ? (
-                                                <div className="flex flex-col items-end gap-0.5">
-                                                    <button
-                                                        onClick={() => handleJoinSession(session.id)}
-                                                        className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm transition-colors"
-                                                    >
-                                                        <LogIn className="w-3.5 h-3.5" /> Join Session
-                                                    </button>
-                                                    <span className="text-[10px] font-semibold text-rose-500 flex items-center gap-1">
-                                                        <Clock className="w-3 h-3" /> Closes in {formatCountdown(msToClose)}
-                                                    </span>
-                                                </div>
-                                            ) : (
-                                                <span className="text-xs text-gray-400 flex items-center gap-1">
-                                                    <Clock className="w-3.5 h-3.5" /> Opens in {formatCountdown(msToOpen)}
-                                                </span>
-                                            )
-                                        )}
-                                    </div>
-                                </div>
-                            );
-                        })}
-                    </div>
-                </div>
-
-            ) : (
-                /* ── GRID / CARD VIEW ────────────────────────────────────────── */
-                <div className="space-y-4">
-                    {filteredSessions.map(session => {
-                        const isCancelled   = session.status === 'cancelled';
-                        const displayStatus = getDisplayStatus(session);
-                        const isParticipant = currentUser.role === UserRole.AGENT || currentUser.role === UserRole.GROUP_LEADER;
-                        const hasJoined     = isParticipant && session.my_attendance === 'joined';
-                        const sessionEnded  = now >= getJoinWindowEnd(session);
-                        const didNotAttend  = isParticipant && (session.my_attendance === 'did_not_attend' || (sessionEnded && !hasJoined));
-
-                        let cardBorder = 'border-gray-200 bg-white hover:border-indigo-200 hover:shadow-sm';
-                        if (isCancelled)   cardBorder = 'border-red-200 bg-red-50 opacity-80';
-                        else if (hasJoined)     cardBorder = 'border-emerald-400 bg-emerald-50 shadow-sm';
-                        else if (didNotAttend)  cardBorder = 'border-amber-400 bg-amber-50 shadow-sm';
-
-                        return (
-                            <div key={session.id} className={`border rounded-xl p-5 transition-all ${cardBorder}`}>
-                                {/* Card header */}
-                                <div className="flex justify-between items-start gap-3 mb-4">
-                                    <h3 className={`font-bold text-base leading-snug ${isCancelled ? 'text-red-700 line-through' : 'text-gray-900'}`}>
-                                        {session.title}
-                                    </h3>
-                                    <div className="flex items-center gap-1.5 flex-shrink-0">
-                                        <span className={`px-2 py-0.5 text-[10px] font-bold rounded-md ${COACHING_TYPE_BADGE[session.coaching_type] || 'bg-gray-100 text-gray-600'}`}>
-                                            {COACHING_TYPE_LABELS[session.coaching_type]}
-                                        </span>
-                                        <span className={`px-2.5 py-1 text-xs font-bold rounded-lg ${displayStatus.cls}`}>
-                                            {displayStatus.label}
-                                        </span>
-                                    </div>
-                                </div>
-
-                                {/* Details */}
-                                <div className="space-y-2 text-sm text-gray-600">
-                                    <div className="flex items-center gap-2">
-                                        <CalendarDays className="w-4 h-4 text-gray-400 flex-shrink-0" />
-                                        <span>{formatDate(session.start_date)} · {timeRange(session)}</span>
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                        <MapPin className="w-4 h-4 text-gray-400 flex-shrink-0" />
-                                        <span>{TRAINING_MODE_LABELS[session.training_mode]}</span>
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                        <Users className="w-4 h-4 text-gray-400 flex-shrink-0" />
-                                        <span>{COACHING_TYPE_LABELS[session.coaching_type]} · By {session.created_by_name}</span>
-                                    </div>
-                                    {isParticipant && !isCancelled && !sessionEnded && (
-                                        <div className="flex items-center gap-2 pt-1 border-t border-gray-100 mt-1">
-                                            <Info className="w-3.5 h-3.5 text-indigo-400 flex-shrink-0" />
-                                            <span className="text-xs text-indigo-500">
-                                                Join link available: <span className="font-semibold">{formatJoinWindow(session)}</span>
-                                            </span>
-                                        </div>
-                                    )}
-                                    {session.description && (
-                                        <div className="flex items-start gap-2 pt-2 border-t border-gray-100 mt-2">
-                                            <AlignLeft className="w-4 h-4 text-gray-400 flex-shrink-0 mt-0.5" />
-                                            <p className="text-sm text-gray-600 italic">{session.description}</p>
-                                        </div>
-                                    )}
-                                </div>
-
-                                {/* Footer: management + participant actions */}
-                                {(canManageSession(session.created_by) || isParticipant) && !isCancelled && (
-                                    <div className="mt-4 pt-4 border-t border-gray-100 flex flex-wrap items-center justify-between gap-3">
-                                        <ManagementActions session={session} compact />
-                                        <div className="ml-auto">
-                                            <ParticipantAction session={session} compact />
-                                        </div>
-                                    </div>
-                                )}
-
-                                {isCancelled && isParticipant && (
-                                    <div className="mt-4 pt-4 border-t border-red-100">
-                                        <p className="text-xs text-red-500 font-medium flex items-center gap-1.5">
-                                            <XCircle className="w-3.5 h-3.5" /> This session has been cancelled.
-                                        </p>
-                                    </div>
-                                )}
-                            </div>
-                        );
-                    })}
-                </div>
-            )}
-
-            {/* Session count */}
-            {!isLoadingCoaching && filteredSessions.length > 0 && (
-                <p className="text-xs text-gray-400 text-center">
-                    Showing {filteredSessions.length} of {coachingSessions.length} session{coachingSessions.length !== 1 ? 's' : ''}
-                </p>
-            )}
-
-            {/* Attendance Modal */}
-            {attendanceModal && (
-                <AttendanceModal
-                    session={attendanceModal}
-                    onClose={() => setAttendanceModal(null)}
-                    formatDate={formatDate}
-                    formatDateTime={formatDateTime}
-                />
-            )}
-
-            {/* Create / Edit Modal */}
-            {isCreateModalOpen && (
-                <CreateCoachingModal
-                    onClose={() => { setIsCreateModalOpen(false); setEditingSession(null); }}
-                    editSession={editingSession || undefined}
-                    groups={groups}
-                    users={users}
-                />
-            )}
+      {coachingError ? (
+        <LoadError title="Coaching sessions didn't load" onRetry={refetchCoachingSessions} />
+      ) : coachingSessions.length > 0 ? (
+        <SessionList
+          sessions={coachingSessions}
+          user={currentUser}
+          joiningId={joiningId}
+          onJoin={handleJoin}
+          onAttendance={(s, from) => { openedFrom.current = from; setAttendanceSession(s); }}
+          onEdit={(s, from) => { openedFrom.current = from; setEditingSession(s); setIsFormOpen(true); }}
+          onCancel={(s, from) => { openedFrom.current = from; setCancelling(s); }}
+        />
+      ) : isLoadingCoaching || !asked ? (
+        <div role="status" className="flex flex-col gap-3">
+          <span className="sr-only">Loading sessions</span>
+          <Skeleton className="h-9 w-72 max-w-full" />
+          {[0, 1, 2, 3].map(i => <Skeleton key={i} className="h-17 w-full rounded-xl" />)}
         </div>
-    );
+      ) : (
+        <Card>
+          <EmptyState icon={GraduationCap} title="No sessions found">
+            {isManagement ? "You haven't scheduled any coaching sessions yet." : "You don't have any coaching sessions assigned right now."}
+          </EmptyState>
+        </Card>
+      )}
+
+      {attendanceSession && <AttendanceDialog session={attendanceSession} onClose={() => setAttendanceSession(null)} onCloseAutoFocus={returnFocus} />}
+
+      {isFormOpen && (
+        <CreateCoachingModal
+          onClose={() => { setIsFormOpen(false); setEditingSession(null); }}
+          onCloseAutoFocus={returnFocus}
+          editSession={editingSession || undefined}
+          groups={groups}
+          users={users}
+        />
+      )}
+
+      {/* Its own dialog, because the shared one's dismiss button also says "Cancel". */}
+      <AlertDialog open={cancelling !== null} onOpenChange={open => { if (!open) setCancelling(null); }}>
+        <AlertDialogContent onCloseAutoFocus={returnFocus}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Cancel this session?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {cancelling && <span className="font-medium text-foreground">{cancelling.title}, {formatDayInText(new Date(cancelling.start_date), new Date())}, {formatTimeRange(cancelling)}. </span>}
+              Agents will be notified and the time slot will be freed.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep session</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={() => { if (cancelling) handleCancel(cancelling); }}>Cancel session</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
 };
 
 export default Coaching;

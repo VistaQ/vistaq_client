@@ -1,7 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
 import { MemoryRouter } from 'react-router-dom';
 import { loginAs } from '../mocks/auth';
+import { server } from '../mocks/server';
 import Profile from '../../pages/Profile';
 import { AuthProvider } from '../../context/AuthContext';
 import { DataProvider } from '../../context/DataContext';
@@ -81,5 +84,30 @@ describe('Profile', () => {
     renderProfile();
     await screen.findByDisplayValue(td.users.mdrt_stars_agent.email);
     expect(screen.queryByText(/password/i)).not.toBeInTheDocument();
+  });
+
+  it('says the group did not load instead of calling the user unassigned', async () => {
+    server.use(http.get('/api/groups', () => HttpResponse.json({ message: 'x' }, { status: 500 })));
+    loginAs('mdrt_stars_leader');
+    renderProfile();
+    expect(await screen.findByText(/your group didn't load/i)).toBeInTheDocument();
+    expect(screen.queryByDisplayValue('Unassigned')).not.toBeInTheDocument();
+  });
+
+  it('keeps an unsaved name when the tab regains focus and the user is fetched again', async () => {
+    loginAs('mdrt_stars_agent');
+    renderProfile();
+    const name = await screen.findByLabelText('Full name');
+    await waitFor(() => expect(name).toHaveValue(td.users.mdrt_stars_agent.name));
+    await userEvent.clear(name);
+    await userEvent.type(name, 'Half typed');
+
+    let refetched = false;
+    server.events.on('response:mocked', ({ request }) => { if (request.url.endsWith('/auth/me')) refetched = true; });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await waitFor(() => expect(refetched).toBe(true));
+    await new Promise(resolve => setTimeout(resolve, 50));
+
+    expect(name).toHaveValue('Half typed');
   });
 });

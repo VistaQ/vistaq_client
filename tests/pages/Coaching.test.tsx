@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { MemoryRouter } from 'react-router-dom';
@@ -9,6 +9,7 @@ import td from '../fixtures/testData.json';
 import Coaching from '../../pages/Coaching';
 import { AuthProvider } from '../../context/AuthContext';
 import { DataProvider } from '../../context/DataContext';
+import { Toaster } from '../../components/ui/sonner';
 
 function renderWithProviders(ui: React.ReactElement) {
   return render(
@@ -45,25 +46,25 @@ describe('Coaching', () => {
     });
   });
 
-  it('trainer can see the Create Session button', async () => {
+  it('trainer can see the Create session button', async () => {
     loginAs('mdrt_stars_trainer');
     renderWithProviders(<Coaching />);
 
     await waitFor(() => {
-      expect(screen.getByText('Create Session')).toBeTruthy();
+      expect(screen.getByText('Create session')).toBeTruthy();
     });
   });
 
-  it('admin can see the Create Session button', async () => {
+  it('admin can see the Create session button', async () => {
     loginAs('admin');
     renderWithProviders(<Coaching />);
 
     await waitFor(() => {
-      expect(screen.getByText('Create Session')).toBeTruthy();
+      expect(screen.getByText('Create session')).toBeTruthy();
     });
   });
 
-  it('agent does NOT see the Create Session button', async () => {
+  it('agent does NOT see the Create session button', async () => {
     loginAs('mdrt_stars_agent');
     renderWithProviders(<Coaching />);
 
@@ -73,7 +74,7 @@ describe('Coaching', () => {
     });
 
     // Agent role is not management, so no create button
-    expect(screen.queryByText('Create Session')).toBeNull();
+    expect(screen.queryByText('Create session')).toBeNull();
   });
 
   it('agent sees the empty state', async () => {
@@ -81,16 +82,16 @@ describe('Coaching', () => {
     renderWithProviders(<Coaching />);
 
     await waitFor(() => {
-      expect(screen.getByText('No Sessions Found')).toBeTruthy();
+      expect(screen.getByText('No sessions found')).toBeTruthy();
     });
   });
 
-  it('group leader can see the Create Session button', async () => {
+  it('group leader can see the Create session button', async () => {
     loginAs('mdrt_stars_leader');
     renderWithProviders(<Coaching />);
 
     await waitFor(() => {
-      expect(screen.getByText('Create Session')).toBeTruthy();
+      expect(screen.getByText('Create session')).toBeTruthy();
     });
   });
 });
@@ -173,5 +174,140 @@ describe('Coaching — attendance', () => {
 
     await screen.findByText('Not Mine');
     await waitFor(() => expect(marked).toEqual(['mine']));
+  });
+});
+
+describe('Coaching: what an agent sees', () => {
+  const HOUR = 60 * 60 * 1000;
+  const at = (offset: number) => new Date(Date.now() + offset).toISOString();
+  const session = (id: string, title: string, startsIn: number, overrides: Record<string, unknown> = {}) => ({
+    id, title, coaching_type: 'group_coaching', training_mode: 'online', start_date: at(startsIn), end_date: at(startsIn + HOUR),
+    status: 'scheduled', created_by: 'someone', created_by_name: 'Trainer', created_at: at(0), updated_at: at(0),
+    targetGroupIds: [], targetAgentIds: [], attendance_total: 2, attendance_joined: 0, my_attendance: 'pending', link: null, ...overrides,
+  });
+  const listReturns = (...sessions: object[]) =>
+    server.use(http.get('/api/coaching-sessions', () => HttpResponse.json({ success: true, data: sessions })));
+  const titles = () => screen.getAllByRole('heading', { level: 3 }).map(h => h.textContent);
+
+  it('puts the session that can be joined first, then the next ones, then past ones, newest first', async () => {
+    loginAs('mdrt_stars_agent');
+    listReturns(session('a', 'Long past', -90 * HOUR), session('b', 'Later', 90 * HOUR), session('c', 'Next', 9 * HOUR),
+      session('d', 'Joinable', HOUR), session('e', 'Just past', -9 * HOUR));
+    renderWithProviders(<Coaching />);
+
+    await screen.findByText('Joinable');
+    expect(titles()).toEqual(['Joinable', 'Next', 'Later', 'Just past', 'Long past']);
+  });
+
+  it('opens joining 2 hours before the start and closes it 2 hours after the end', async () => {
+    const MIN = 60 * 1000;
+    loginAs('mdrt_stars_agent');
+    listReturns(session('a', 'Too early', 2 * HOUR + 5 * MIN), session('b', 'Just open', 2 * HOUR - 5 * MIN),
+      session('c', 'Nearly closed', -3 * HOUR + 5 * MIN), session('d', 'Closed', -3 * HOUR - 5 * MIN), session('e', 'Dropped', 0, { status: 'cancelled' }));
+    renderWithProviders(<Coaching />);
+
+    const row = async (title: string) => within((await screen.findByText(title)).closest('li')!);
+    expect((await row('Too early')).getByText(/joining opens in 5m|joining opens in 4m/i)).toBeInTheDocument();
+    expect((await row('Just open')).getByRole('button', { name: /join session/i })).toBeInTheDocument();
+    expect((await row('Nearly closed')).getByRole('button', { name: /join session/i })).toBeInTheDocument();
+    expect((await row('Closed')).getByText('Did not attend')).toBeInTheDocument();
+    expect((await row('Dropped')).getByText('Cancelled')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /join session/i })).toHaveLength(2);
+  });
+
+  it('says so when joining fails, and leaves the Join button', async () => {
+    loginAs('mdrt_stars_agent');
+    listReturns(session('a', 'Joinable', 0));
+    let calls = 0;
+    server.use(http.post('/api/coaching-sessions/a/join', () => { calls += 1; return HttpResponse.json({ message: 'Not invited' }, { status: 403 }); }));
+    render(<Toaster />);
+    renderWithProviders(<Coaching />);
+    await userEvent.click(await screen.findByRole('button', { name: /join session/i }));
+
+    expect(await screen.findByText('You have not joined the session')).toBeInTheDocument();
+    expect(calls).toBe(1);
+    expect(screen.getByRole('button', { name: /join session/i })).toBeEnabled();
+  });
+
+  it('shows a failed load as a failure, with a retry, and never as no sessions', async () => {
+    loginAs('mdrt_stars_agent');
+    server.use(http.get('/api/coaching-sessions', () => HttpResponse.json({ message: 'x' }, { status: 500 })));
+    renderWithProviders(<Coaching />);
+
+    expect(await screen.findByText("Coaching sessions didn't load")).toBeInTheDocument();
+    expect(screen.queryByText('No sessions found')).toBeNull();
+    listReturns(session('a', 'Back again', 9 * HOUR));
+    await userEvent.click(screen.getByRole('button', { name: /try again/i }));
+    expect(await screen.findByText('Back again')).toBeInTheDocument();
+  });
+});
+
+describe('Coaching: managing sessions', () => {
+  const GROUPS = [{ id: 'g1', name: 'Alpha' }, { id: 'g2', name: 'Beta' }];
+  const twoGroups = () => server.use(http.get('/api/groups', () => HttpResponse.json({ data: GROUPS })));
+  const booked = (createdBy: string) => ({
+    id: 's1', title: 'Old name', coaching_type: 'group_coaching', training_mode: 'online', link: null, description: null,
+    start_date: '2031-01-05T02:00:00.000Z', end_date: '2031-01-05T03:00:00.000Z', status: 'scheduled', created_by: createdBy, created_by_name: 'Trainer',
+    created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z', targetGroupIds: ['g1'], targetAgentIds: [],
+    attendance_total: 2, attendance_joined: 0, my_attendance: null,
+  });
+  const putReturns = (bodies: any[]) => server.use(
+    http.put('/api/coaching-sessions/s1', async ({ request }) => { bodies.push(await request.json()); return HttpResponse.json({ data: {} }); }),
+  );
+  const chooseFromMenu = async (item: RegExp) => {
+    await userEvent.click(await screen.findByRole('button', { name: 'More actions for Old name' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: item }));
+  };
+
+  it('invites only the groups a trainer picked', async () => {
+    loginAs('mdrt_stars_trainer');
+    twoGroups();
+    const bodies: any[] = [];
+    server.use(http.post('/api/coaching-sessions', async ({ request }) => { bodies.push(await request.json()); return HttpResponse.json({ data: { id: 'x' } }); }));
+    renderWithProviders(<Coaching />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Create session' }));
+    const form = within(await screen.findByRole('dialog'));
+    await userEvent.click(form.getByRole('radio', { name: 'Group coaching' }));
+    await userEvent.type(form.getByLabelText('Title'), 'Closing clinic');
+    fireEvent.change(form.getByLabelText('Date'), { target: { value: '2031-01-05' } });
+    expect(form.getByRole('button', { name: 'Create session' })).toBeDisabled();
+    await userEvent.click(await form.findByRole('checkbox', { name: 'Beta' }));
+    await userEvent.click(form.getByRole('button', { name: 'Create session' }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ coachingType: 'group_coaching', title: 'Closing clinic', trainingMode: 'online', groupIds: ['g2'], agentIds: [] });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('lets a session be renamed without clashing with its own time slot', async () => {
+    const trainer = loginAs('mdrt_stars_trainer');
+    twoGroups();
+    server.use(http.get('/api/coaching-sessions', () => HttpResponse.json({ data: [booked(trainer.id)] })));
+    const bodies: any[] = [];
+    putReturns(bodies);
+    renderWithProviders(<Coaching />);
+    await chooseFromMenu(/edit session/i);
+    const form = within(await screen.findByRole('dialog'));
+    await userEvent.clear(form.getByLabelText('Title'));
+    await userEvent.type(form.getByLabelText('Title'), 'New name');
+    await userEvent.click(form.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ title: 'New name', groupIds: ['g1'] });
+  });
+
+  it('cancels a session only after the trainer confirms', async () => {
+    const trainer = loginAs('mdrt_stars_trainer');
+    server.use(http.get('/api/coaching-sessions', () => HttpResponse.json({ data: [booked(trainer.id)] })));
+    const bodies: any[] = [];
+    putReturns(bodies);
+    renderWithProviders(<Coaching />);
+    await chooseFromMenu(/cancel session/i);
+    await userEvent.click(await screen.findByRole('button', { name: 'Keep session' }));
+    expect(bodies).toHaveLength(0);
+    await chooseFromMenu(/cancel session/i);
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel session' }));
+
+    await waitFor(() => expect(bodies).toEqual([{ status: 'cancelled' }]));
   });
 });

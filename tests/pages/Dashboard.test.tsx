@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
 import { MemoryRouter } from 'react-router-dom';
 import { loginAs } from '../mocks/auth';
+import { server } from '../mocks/server';
 import Dashboard from '../../pages/Dashboard';
 import { AuthProvider } from '../../context/AuthContext';
 import { DataProvider } from '../../context/DataContext';
@@ -18,77 +20,40 @@ function renderDashboard() {
   );
 }
 
+const PERSONAL = /^Your \d{4} target$/;
+const MANAGEMENT = 'Groups by ACE';
+const view = (name: string | RegExp) => screen.findByRole('heading', { name });
+
 describe('Dashboard — correct view per role', () => {
-  it('agent sees "Personal Dashboard", not management view', async () => {
-    loginAs('mdrt_stars_agent');
+  it.each(['mdrt_stars_agent', 'mdrt_stars_leader'] as const)('%s sees their own target, not the group ranking', async user => {
+    loginAs(user);
     renderDashboard();
-    await waitFor(() => {
-      expect(screen.getByText('Personal Dashboard')).toBeInTheDocument();
-    });
-    expect(screen.queryByText('Trainer Overview')).toBeNull();
-    expect(screen.queryByText('System Admin Dashboard')).toBeNull();
+
+    expect(await view(PERSONAL)).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: MANAGEMENT })).toBeNull();
   });
 
-  it('group_leader sees "Personal Dashboard", not management view', async () => {
-    loginAs('mdrt_stars_leader');
+  it.each(['mdrt_stars_trainer', 'masterTrainer1', 'admin'] as const)('%s sees the group ranking, not a personal target', async user => {
+    loginAs(user);
     renderDashboard();
-    await waitFor(() => {
-      expect(screen.getByText('Personal Dashboard')).toBeInTheDocument();
-    });
-    expect(screen.queryByText('Trainer Overview')).toBeNull();
-  });
 
-  it('trainer sees "Trainer Overview" management view, not personal', async () => {
-    loginAs('mdrt_stars_trainer');
-    renderDashboard();
-    await waitFor(() => {
-      expect(screen.getByText('Trainer Overview')).toBeInTheDocument();
-    });
-    expect(screen.queryByText('Personal Dashboard')).toBeNull();
-  });
-
-  it('admin sees "System Admin Dashboard" management view, not personal', async () => {
-    loginAs('admin');
-    renderDashboard();
-    await waitFor(() => {
-      expect(screen.getByText('System Admin Dashboard')).toBeInTheDocument();
-    });
-    expect(screen.queryByText('Personal Dashboard')).toBeNull();
+    expect(await view(MANAGEMENT)).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: PERSONAL })).toBeNull();
   });
 });
 
-describe('Dashboard — render safety', () => {
-  it('renders without crashing for master_trainer role', async () => {
-    loginAs('masterTrainer1');
-    const { container } = renderDashboard();
-    // Previously crashed with "relevantGroups is not defined"
-    await waitFor(() => {
-      expect(container.firstChild).not.toBeNull();
-    });
-  });
-
-  it('renders without crashing for admin role', async () => {
+describe('Dashboard — figures that fail to load', () => {
+  it('says so and shows a dash instead of zero', async () => {
+    server.use(
+      http.get('*/api/dashboard/stats', () => new HttpResponse(null, { status: 500 })),
+      http.get('*/api/sales-reports', () => new HttpResponse(null, { status: 500 })),
+    );
     loginAs('admin');
-    const { container } = renderDashboard();
-    await waitFor(() => {
-      expect(container.firstChild).not.toBeNull();
-    });
-  });
+    renderDashboard();
 
-  it('renders without crashing for trainer role', async () => {
-    loginAs('mdrt_stars_trainer');
-    const { container } = renderDashboard();
-    await waitFor(() => {
-      expect(container.firstChild).not.toBeNull();
-    });
-  });
-
-  it('renders without crashing for agent role', async () => {
-    loginAs('mdrt_stars_agent');
-    const { container } = renderDashboard();
-    await waitFor(() => {
-      expect(container.firstChild).not.toBeNull();
-    });
+    expect(await screen.findByText("Some figures didn't load")).toBeInTheDocument();
+    const ace = screen.getByText('ACE').parentElement;
+    expect(ace).toHaveTextContent(/not available/);
+    expect(ace).not.toHaveTextContent('RM 0');
   });
 });
-

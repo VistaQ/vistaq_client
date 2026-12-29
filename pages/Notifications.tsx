@@ -1,33 +1,38 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import {
-  Bell, Award, Calendar, TrendingUp, GraduationCap,
-  Megaphone, Database, Settings, X, CheckCheck, ExternalLink,
-} from 'lucide-react';
+import { Bell, CheckCheck, ChevronRight } from 'lucide-react';
 import { useNotifications } from '../context/NotificationContext';
 import { AppNotification, NotificationType } from '../types';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Skeleton } from '@/components/ui/skeleton';
+import { PageHeader } from '@/components/app/PageHeader';
+import { Segmented } from '@/components/app/Segmented';
+import { EmptyState } from '@/components/app/states';
+import { cn } from '@/lib/utils';
 
-// ─── helpers ─────────────────────────────────────────────────────────────────
+// ─── Dates and labels ────────────────────────────────────────────────────────
 
-const formatTime = (iso: string) =>
-  new Date(iso).toLocaleTimeString('en-MY', { hour: '2-digit', minute: '2-digit' });
-
-const formatDate = (iso: string) =>
-  new Date(iso).toLocaleDateString('en-MY', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+const formatDateTime = (iso: string) =>
+  new Date(iso).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 const timeAgo = (iso: string): string => {
-  const diff = Date.now() - new Date(iso).getTime();
-  const mins = Math.floor(diff / 60000);
+  const mins = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
   if (mins < 1) return 'just now';
   if (mins < 60) return `${mins}m ago`;
   const hrs = Math.floor(mins / 60);
   if (hrs < 24) return `${hrs}h ago`;
   const days = Math.floor(hrs / 24);
   if (days < 7) return `${days}d ago`;
-  return formatDate(iso);
+  const d = new Date(iso);
+  const year = d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' as const } : {};
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...year });
 };
 
-const dayLabel = (iso: string): string => {
+const DAY_LABELS = ['Today', 'Yesterday', 'This week', 'This month', 'Earlier'] as const;
+
+const dayLabel = (iso: string): (typeof DAY_LABELS)[number] => {
   const d = new Date(iso);
   const today = new Date();
   const yesterday = new Date(today);
@@ -40,274 +45,136 @@ const dayLabel = (iso: string): string => {
   return 'Earlier';
 };
 
-const typeConfig: Record<NotificationType, { icon: React.ElementType; bg: string; color: string; label: string }> = {
-  achievement:  { icon: Award,         bg: 'bg-yellow-50', color: 'text-yellow-600', label: 'Achievement'  },
-  event:        { icon: Calendar,      bg: 'bg-blue-50',   color: 'text-blue-600',   label: 'Event'        },
-  milestone:    { icon: TrendingUp,    bg: 'bg-green-50',  color: 'text-green-600',  label: 'Milestone'    },
-  coaching:     { icon: GraduationCap, bg: 'bg-purple-50', color: 'text-purple-600', label: 'Coaching'     },
-  announcement: { icon: Megaphone,     bg: 'bg-orange-50', color: 'text-orange-600', label: 'Announcement' },
-  etl:          { icon: Database,      bg: 'bg-indigo-50', color: 'text-indigo-600', label: 'Data Update'  },
-  system:       { icon: Settings,      bg: 'bg-gray-50',   color: 'text-gray-500',   label: 'System'       },
+const TYPE_LABEL: Record<NotificationType, string> = {
+  achievement: 'Achievement',
+  event: 'Event',
+  milestone: 'Milestone',
+  coaching: 'Coaching',
+  announcement: 'Announcement',
+  etl: 'Data update',
+  system: 'System',
 };
 
-// ─── Notification detail modal ────────────────────────────────────────────────
+// ─── One notification ────────────────────────────────────────────────────────
 
-const NotificationModal: React.FC<{
-  notification: AppNotification;
-  onClose: () => void;
-  onAction: (url: string) => void;
-}> = ({ notification, onClose, onAction }) => {
-  const cfg = typeConfig[notification.type];
-  const Icon = cfg.icon;
+const NotificationDialog: React.FC<{ notification: AppNotification; onClose: () => void; onAction: (url: string) => void; onCloseAutoFocus: (e: Event) => void }> = ({ notification, onClose, onAction, onCloseAutoFocus }) => (
+  <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
+    <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogHeader>
+        <DialogTitle className="wrap-break-word">{notification.title}</DialogTitle>
+        <DialogDescription>{TYPE_LABEL[notification.type]} · {formatDateTime(notification.created_at)}</DialogDescription>
+      </DialogHeader>
+      <DialogBody><p className="leading-relaxed wrap-break-word">{notification.message}</p></DialogBody>
+      {notification.action_url && notification.action_label && (
+        <DialogFooter><Button onClick={() => onAction(notification.action_url!)}>{notification.action_label}</Button></DialogFooter>
+      )}
+    </DialogContent>
+  </Dialog>
+);
 
-  // Close on Escape
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [onClose]);
-
+const NotificationRow: React.FC<{ notification: AppNotification; onOpen: (n: AppNotification, from: HTMLElement) => void }> = ({ notification, onOpen }) => {
+  const unread = !notification.read_at;
   return (
-    <div
-      className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm"
-      onClick={onClose}
-    >
-      <div
-        className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200"
-        onClick={e => e.stopPropagation()}
+    <li>
+      <button
+        type="button"
+        onClick={e => onOpen(notification, e.currentTarget)}
+        className="grid w-full grid-cols-[0.5rem_minmax(0,1fr)_auto] gap-x-3 px-4 py-3.5 text-left text-sm transition-colors outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset"
       >
-        {/* Colour bar */}
-        <div className={`h-1.5 w-full ${
-          notification.type === 'achievement' ? 'bg-yellow-400' :
-          notification.type === 'event'       ? 'bg-blue-500' :
-          notification.type === 'milestone'   ? 'bg-green-500' :
-          notification.type === 'coaching'    ? 'bg-purple-500' :
-          notification.type === 'announcement'? 'bg-orange-500' :
-          notification.type === 'etl'         ? 'bg-indigo-500' :
-          'bg-gray-400'
-        }`} />
-
-        <div className="p-6">
-          {/* Close button */}
-          <div className="flex justify-end mb-2">
-            <button onClick={onClose} className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors">
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          {/* Icon + type label */}
-          <div className="flex items-center gap-3 mb-4">
-            <div className={`p-3 rounded-2xl ${cfg.bg}`}>
-              <Icon className={`w-6 h-6 ${cfg.color}`} />
-            </div>
-            <div>
-              <span className={`text-xs font-bold uppercase tracking-wider ${cfg.color}`}>{cfg.label}</span>
-              <p className="text-xs text-gray-400 mt-0.5">{formatDate(notification.created_at)} · {formatTime(notification.created_at)}</p>
-            </div>
-          </div>
-
-          {/* Title + message */}
-          <h2 className="text-xl font-bold text-gray-900 mb-3">{notification.title}</h2>
-          <p className="text-gray-600 leading-relaxed">{notification.message}</p>
-
-          {/* Action button */}
-          {notification.action_url && notification.action_label && (
-            <button
-              onClick={() => onAction(notification.action_url!)}
-              className="mt-6 w-full flex items-center justify-center gap-2 px-4 py-3 bg-blue-600 text-white text-sm font-bold rounded-xl hover:bg-blue-700 transition-colors shadow-sm"
-            >
-              {notification.action_label}
-              <ExternalLink className="w-4 h-4" />
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-};
-
-// ─── Notification card ────────────────────────────────────────────────────────
-
-const NotificationCard: React.FC<{
-  notification: AppNotification;
-  onClick: (n: AppNotification) => void;
-}> = ({ notification, onClick }) => {
-  const cfg = typeConfig[notification.type];
-  const Icon = cfg.icon;
-  const isUnread = !notification.read_at;
-
-  return (
-    <button
-      onClick={() => onClick(notification)}
-      className={`w-full text-left flex items-start gap-4 p-5 rounded-xl border transition-all hover:shadow-md hover:-translate-y-0.5 ${
-        isUnread
-          ? 'bg-blue-50/60 border-blue-100 hover:border-blue-200'
-          : 'bg-white border-gray-100 hover:border-gray-200'
-      }`}
-    >
-      {/* Icon */}
-      <div className={`flex-shrink-0 p-3 rounded-2xl ${cfg.bg}`}>
-        <Icon className={`w-5 h-5 ${cfg.color}`} />
-      </div>
-
-      {/* Content */}
-      <div className="flex-1 min-w-0">
-        <div className="flex items-start justify-between gap-3">
-          <p className={`text-sm leading-snug ${isUnread ? 'font-bold text-gray-900' : 'font-semibold text-gray-700'}`}>
-            {notification.title}
-          </p>
-          <span className="text-xs text-gray-400 whitespace-nowrap flex-shrink-0 mt-0.5">{timeAgo(notification.created_at)}</span>
-        </div>
-        <p className="text-sm text-gray-500 mt-1 leading-relaxed line-clamp-2">{notification.message}</p>
-        <div className="flex items-center gap-3 mt-2">
-          <span className={`text-xs font-semibold uppercase tracking-wide ${cfg.color}`}>{cfg.label}</span>
+        <span aria-hidden className={cn('mt-1.5 size-2 rounded-full', unread && 'bg-info')} />
+        <span className={cn('wrap-break-word', unread ? 'font-semibold' : 'font-medium text-muted-foreground')}>
+          {unread && <span className="sr-only">Unread: </span>}{notification.title}
+        </span>
+        <span className="text-muted-foreground tabular-nums">{timeAgo(notification.created_at)}</span>
+        {/* Shown in full: opening most notifications goes straight to another page. */}
+        <span className="col-start-2 col-end-4 mt-0.5 wrap-break-word text-muted-foreground">{notification.message}</span>
+        <span className="col-start-2 col-end-4 mt-1.5 flex flex-wrap items-center gap-x-1.5 text-muted-foreground">
+          {TYPE_LABEL[notification.type]}
           {notification.action_label && (
-            <span className="text-xs font-semibold text-blue-600">{notification.action_label} →</span>
+            <>
+              <span aria-hidden>·</span>
+              <span className="inline-flex items-center font-medium text-primary">{notification.action_label}<ChevronRight className="size-4" aria-hidden /></span>
+            </>
           )}
-          {!isUnread && (
-            <span className="text-xs text-gray-400 flex items-center gap-1">
-              <CheckCheck className="w-3 h-3" /> Read
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* Unread dot */}
-      {isUnread && <span className="flex-shrink-0 w-2.5 h-2.5 rounded-full bg-blue-500 mt-1.5" />}
-    </button>
+        </span>
+      </button>
+    </li>
   );
 };
 
-// ─── Main page ────────────────────────────────────────────────────────────────
+// ─── Page ────────────────────────────────────────────────────────────────────
 
 const Notifications: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { notifications, unreadCount, markRead, markAllRead, isLoading } = useNotifications();
 
-  const [selectedNotification, setSelectedNotification] = useState<AppNotification | null>(null);
+  const [selected, setSelected] = useState<AppNotification | null>(null);
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
 
-  // Auto-open a specific notification if navigated here with state
+  // Open the notification picked in the bell menu, once per visit. Reading others changes
+  // `notifications`, which must not bring it back.
+  const openedFor = useRef<string | null>(null);
   useEffect(() => {
-    const openId = (location.state as any)?.openId;
-    if (openId) {
-      const found = notifications.find(n => n.id === openId);
-      if (found) setSelectedNotification(found);
+    const openId = (location.state as { openId?: string } | null)?.openId;
+    if (!openId || openedFor.current === location.key) return;
+    const found = notifications.find(n => n.id === openId);
+    if (found) {
+      openedFor.current = location.key;
+      setSelected(found);
     }
-  }, [location.state, notifications]);
+  }, [location.key, location.state, notifications]);
 
-  const handleCardClick = (n: AppNotification) => {
+  // The dialog opens from state, so Radix doesn't know which row to give the focus back to.
+  const openedFrom = useRef<HTMLElement | null>(null);
+  const returnFocus = (e: Event) => { e.preventDefault(); openedFrom.current?.focus(); };
+
+  const handleOpen = (n: AppNotification, from: HTMLElement) => {
+    openedFrom.current = from;
     markRead(n.id);
-    if (n.action_url) {
-      // Has action — go directly
-      navigate(n.action_url);
-    } else {
-      // Read-only — open modal with blur backdrop
-      setSelectedNotification(n);
-    }
+    if (n.action_url) navigate(n.action_url);
+    else setSelected(n);
   };
 
-  const handleModalAction = (url: string) => {
-    setSelectedNotification(null);
-    navigate(url);
-  };
-
-  const displayed = filter === 'unread'
-    ? notifications.filter(n => !n.read_at)
-    : notifications;
-
-  // Group by day label
-  const groups: Record<string, AppNotification[]> = {};
-  for (const n of displayed) {
-    const label = dayLabel(n.created_at);
-    if (!groups[label]) groups[label] = [];
-    groups[label].push(n);
-  }
-  const GROUP_ORDER = ['Today', 'Yesterday', 'This week', 'This month', 'Earlier'];
+  const displayed = filter === 'unread' ? notifications.filter(n => !n.read_at) : notifications;
+  const days = DAY_LABELS
+    .map(label => ({ label, items: displayed.filter(n => dayLabel(n.created_at) === label) }))
+    .filter(d => d.items.length > 0);
 
   return (
-    <>
-      {/* Detail modal */}
-      {selectedNotification && (
-        <NotificationModal
-          notification={selectedNotification}
-          onClose={() => setSelectedNotification(null)}
-          onAction={handleModalAction}
-        />
+    <div className="flex w-full max-w-3xl flex-col gap-6">
+      <PageHeader
+        title="Notifications"
+        description={isLoading ? undefined : unreadCount > 0 ? `${unreadCount} unread` : "You're all caught up"}
+        actions={unreadCount > 0 && <Button variant="outline" onClick={markAllRead}><CheckCheck aria-hidden />Mark all as read</Button>}
+      />
+
+      <Segmented<'all' | 'unread'> label="Show notifications" value={filter} onChange={setFilter} options={[{ value: 'all', label: 'All' }, { value: 'unread', label: 'Unread' }]} />
+
+      {isLoading ? (
+        <div role="status" className="flex flex-col gap-3">
+          <span className="sr-only">Loading notifications</span>
+          {[0, 1, 2, 3].map(i => <Skeleton key={i} className="h-24 w-full rounded-xl" />)}
+        </div>
+      ) : days.length === 0 ? (
+        <Card>
+          <EmptyState icon={Bell} title={filter === 'unread' ? 'No unread notifications' : 'No notifications yet'}>
+            {filter === 'unread' ? "You've read everything." : 'Important updates will show here.'}
+          </EmptyState>
+        </Card>
+      ) : days.map(({ label, items }) => (
+        <section key={label} aria-label={label} className="flex flex-col gap-2.5">
+          <h2 className="text-base font-semibold">{label}</h2>
+          <Card className="gap-0 py-0">
+            <ul className="divide-y">{items.map(n => <NotificationRow key={n.id} notification={n} onOpen={handleOpen} />)}</ul>
+          </Card>
+        </section>
+      ))}
+
+      {selected && (
+        <NotificationDialog notification={selected} onClose={() => setSelected(null)} onCloseAutoFocus={returnFocus} onAction={url => { setSelected(null); navigate(url); }} />
       )}
-
-      <div className="space-y-6 pb-12">
-        {/* Header */}
-        <div className="flex items-center justify-between flex-wrap gap-3">
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">Notifications</h1>
-            <p className="text-sm text-gray-500 mt-0.5">
-              {unreadCount > 0 ? `${unreadCount} unread notification${unreadCount > 1 ? 's' : ''}` : "You're all caught up!"}
-            </p>
-          </div>
-          {unreadCount > 0 && (
-            <button
-              onClick={markAllRead}
-              className="flex items-center gap-2 px-4 py-2 text-sm font-semibold text-blue-600 border border-blue-200 bg-blue-50 rounded-xl hover:bg-blue-100 transition-colors"
-            >
-              <CheckCheck className="w-4 h-4" />
-              Mark all as read
-            </button>
-          )}
-        </div>
-
-        {/* Filter tabs */}
-        <div className="flex gap-1 bg-gray-100 rounded-xl p-1 w-fit">
-          {(['all', 'unread'] as const).map(f => (
-            <button
-              key={f}
-              onClick={() => setFilter(f)}
-              className={`px-5 py-1.5 rounded-lg text-sm font-semibold transition-colors capitalize ${
-                filter === f ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'
-              }`}
-            >
-              {f === 'unread' ? `Unread (${unreadCount})` : 'All'}
-            </button>
-          ))}
-        </div>
-
-        {/* Loading */}
-        {isLoading && (
-          <div className="flex items-center justify-center py-16 text-gray-400">
-            <Bell className="w-6 h-6 mr-2 animate-pulse" />
-            <span className="text-sm">Loading notifications…</span>
-          </div>
-        )}
-
-        {/* Empty */}
-        {!isLoading && displayed.length === 0 && (
-          <div className="flex flex-col items-center justify-center py-24 text-gray-400">
-            <div className="p-5 bg-gray-100 rounded-2xl mb-4">
-              <Bell className="w-10 h-10 text-gray-300" />
-            </div>
-            <p className="text-base font-semibold text-gray-500">
-              {filter === 'unread' ? 'No unread notifications' : 'No notifications yet'}
-            </p>
-            <p className="text-sm text-gray-400 mt-1">
-              {filter === 'unread' ? "You've read everything — nice work!" : "We'll notify you of important updates here."}
-            </p>
-          </div>
-        )}
-
-        {/* Grouped notification cards */}
-        {!isLoading && GROUP_ORDER.filter(g => groups[g]?.length).map(groupKey => (
-          <div key={groupKey}>
-            <h2 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-3 px-1">{groupKey}</h2>
-            <div className="space-y-3">
-              {groups[groupKey].map(n => (
-                <NotificationCard key={n.id} notification={n} onClick={handleCardClick} />
-              ))}
-            </div>
-          </div>
-        ))}
-      </div>
-    </>
+    </div>
   );
 };
 

@@ -29,6 +29,13 @@ Object.defineProperty(globalThis, 'localStorage', {
   writable: true,
 });
 
+// jsdom has no ResizeObserver. Radix checkboxes, switches and radios measure themselves with one inside a form.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
 // Start MSW before all tests, reset handlers after each, stop after all
 beforeAll(() => server.listen({ onUnhandledRequest: 'warn' }));
 afterEach(() => {

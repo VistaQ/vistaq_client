@@ -1,63 +1,109 @@
-
-import React, { useState, useEffect } from 'react';
+import React, { useState, useSyncExternalStore } from 'react';
+import { ChevronRight, Download, LayoutGrid, LayoutList, Plus, SearchX, Users } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
 import { UserRole, Prospect, ProspectStage } from '../types';
-import { Plus, Search, ChevronRight, User, Download, Eye, LayoutList, LayoutGrid, Phone, Calendar, Loader2, AlertCircle, CheckCircle, DollarSign, Shield } from 'lucide-react';
 import { apiCall } from '../services/apiClient';
-import ProspectCard from '../components/ProspectCard';
+import { formatNumber, formatRM } from '../utils/format';
 import { exportProspectsToExcel } from '../utils/exportUtils';
+import ProspectCard from '../components/ProspectCard';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Spinner } from '@/components/ui/spinner';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { PageHeader } from '@/components/app/PageHeader';
+import { PersonAvatar } from '@/components/app/PersonAvatar';
+import { SearchInput } from '@/components/app/SearchInput';
+import { Segmented } from '@/components/app/Segmented';
+import { EmptyState, LoadError } from '@/components/app/states';
+
+type ProspectStatus =
+  | 'new_prospect'
+  | 'appt_not_scheduled'
+  | 'appt_scheduled'
+  | 'appt_completed'
+  | 'declined'
+  | 'kiv'
+  | 'successful'
+  | 'non_successful';
+type StageFilter = 'all' | ProspectStatus;
+
+const STATUS: Record<ProspectStatus, { label: string; variant: 'success' | 'destructive' | 'warning' | 'info' | 'secondary' }> = {
+  new_prospect:       { label: 'New prospect', variant: 'info' },
+  appt_not_scheduled: { label: 'Not scheduled', variant: 'secondary' },
+  appt_scheduled:     { label: 'Scheduled', variant: 'secondary' },
+  appt_completed:     { label: 'Appointment completed', variant: 'secondary' },
+  declined:           { label: 'Declined', variant: 'destructive' },
+  kiv:                { label: 'KIV', variant: 'warning' },
+  successful:         { label: 'Successful', variant: 'success' },
+  non_successful:     { label: 'Non-successful', variant: 'destructive' },
+};
+
+/** A sales outcome outranks the appointment, and the appointment outranks the stage. */
+const getProspectStatus = (p: Prospect): ProspectStatus => {
+  const { current_stage, appointment_status, sales_outcome } = p;
+  if (sales_outcome === 'successful')   return 'successful';
+  if (sales_outcome === 'unsuccessful') return 'non_successful';
+  if (sales_outcome === 'kiv')          return 'kiv';
+  if (appointment_status === 'done')    return 'appt_completed';
+  if (appointment_status === 'declined') return 'declined';
+  if (appointment_status === 'scheduled' || appointment_status === 'rescheduled') return 'appt_scheduled';
+  if (appointment_status === 'kiv')     return 'kiv';
+  if (appointment_status === 'not_done' || current_stage === ProspectStage.APPOINTMENT) return 'appt_not_scheduled';
+  return 'new_prospect';
+};
+
+const StageBadge: React.FC<{ prospect: Prospect }> = ({ prospect }) => {
+  const status = getProspectStatus(prospect);
+  const rescheduled = status === 'appt_scheduled' && prospect.appointment_status === 'rescheduled';
+  return <Badge variant={STATUS[status].variant}>{rescheduled ? 'Rescheduled' : STATUS[status].label}</Badge>;
+};
+
+const formatDate = (val?: string | null) => {
+  if (!val) return 'N/A';
+  const d = new Date(val);
+  return isNaN(d.getTime()) ? 'N/A' : d.toLocaleDateString('en-MY', { day: 'numeric', month: 'short', year: 'numeric' });
+};
+
+const getProspectACE = (p: Prospect) => (p.products_sold || []).reduce((sum, prod) => sum + (prod.amount || 0), 0);
+
+/** What was sold and for how much. Only closed sales have one. */
+const Sale: React.FC<{ prospect: Prospect }> = ({ prospect }) => {
+  const ace = getProspectACE(prospect);
+  const products = (prospect.products_sold || []).map(prod => prod.productName).filter(Boolean).join(', ');
+  return (
+    <>
+      <span className="font-medium whitespace-nowrap tabular-nums">{formatRM(ace, Number.isInteger(ace) ? 0 : 2)}</span>
+      {products && <span className="text-muted-foreground"> {products}</span>}
+    </>
+  );
+};
+
+// Below `md` the table becomes a list. Decided in script, so each prospect is on the page once.
+const onResize = (notify: () => void) => {
+  window.addEventListener('resize', notify);
+  return () => window.removeEventListener('resize', notify);
+};
+const useIsPhone = () => useSyncExternalStore(onResize, () => window.innerWidth < 768);
 
 const Prospects: React.FC = () => {
   const { currentUser } = useAuth();
-  const { getProspectsByScope } = useData();
+  const { getProspectsByScope, isLoadingProspects, prospectsError, refetchProspects } = useData();
+  const isPhone = useIsPhone();
   const [searchTerm, setSearchTerm] = useState('');
+  const [stageFilter, setStageFilter] = useState<StageFilter>('all');
+  const [viewMode, setViewMode] = useState<'list' | 'card'>('list');
 
-  type ProspectStatus =
-    | 'all'
-    | 'new_prospect'
-    | 'appt_not_scheduled'
-    | 'appt_scheduled'
-    | 'appt_completed'
-    | 'declined'
-    | 'kiv'
-    | 'successful'
-    | 'non_successful';
-
-  const [stageFilter, setStageFilter] = useState<ProspectStatus>('all');
-  
   // State for managing the modal
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedProspect, setSelectedProspect] = useState<Prospect | Partial<Prospect> | null>(null);
-  const [loadingProspect, setLoadingProspect] = useState(false);
+  const [openingId, setOpeningId] = useState<string | null>(null);
   const [fetchError, setFetchError] = useState<string | null>(null);
 
-  // View Mode State
-  const [viewMode, setViewMode] = useState<'list' | 'card'>('list');
-
-  // Set default view based on screen size on mount
-  useEffect(() => {
-    if (window.innerWidth < 1024) {
-        setViewMode('card');
-    } else {
-        setViewMode('list');
-    }
-  }, []);
-
   const prospects = currentUser ? getProspectsByScope(currentUser) : [];
-  
-  const getProspectStatus = (p: Prospect): Exclude<ProspectStatus, 'all'> => {
-    const { current_stage, appointment_status, sales_outcome } = p;
-    if (sales_outcome === 'successful')   return 'successful';
-    if (sales_outcome === 'unsuccessful') return 'non_successful';
-    if (sales_outcome === 'kiv')          return 'kiv';
-    if (appointment_status === 'done')    return 'appt_completed';
-    if (appointment_status === 'declined') return 'declined';
-    if (appointment_status === 'scheduled' || appointment_status === 'rescheduled') return 'appt_scheduled';
-    if (appointment_status === 'kiv')     return 'kiv';
-    if (appointment_status === 'not_done' || current_stage === ProspectStage.APPOINTMENT) return 'appt_not_scheduled';
-    return 'new_prospect';
-  };
 
   const filteredProspects = prospects
     .filter(p => {
@@ -79,21 +125,16 @@ const Prospects: React.FC = () => {
       return db - da; // most recent first
     });
 
-  const stageCounts: Record<ProspectStatus, number> = {
-    all:               prospects.length,
-    new_prospect:      prospects.filter(p => getProspectStatus(p) === 'new_prospect').length,
-    appt_not_scheduled: prospects.filter(p => getProspectStatus(p) === 'appt_not_scheduled').length,
-    appt_scheduled:    prospects.filter(p => getProspectStatus(p) === 'appt_scheduled').length,
-    appt_completed:    prospects.filter(p => getProspectStatus(p) === 'appt_completed').length,
-    declined:          prospects.filter(p => getProspectStatus(p) === 'declined').length,
-    kiv:               prospects.filter(p => getProspectStatus(p) === 'kiv').length,
-    successful:        prospects.filter(p => getProspectStatus(p) === 'successful').length,
-    non_successful:    prospects.filter(p => getProspectStatus(p) === 'non_successful').length,
-  };
+  const countOf = (status: ProspectStatus) => prospects.filter(p => getProspectStatus(p) === status).length;
+  const stages: { value: StageFilter; label: string; count: number }[] = [
+    { value: 'all', label: 'All', count: prospects.length },
+    ...(Object.keys(STATUS) as ProspectStatus[]).map(value => ({ value, label: STATUS[value].label, count: countOf(value) })),
+  ];
 
   const handleCreateNew = () => {
     if (!currentUser) return;
     // Open modal with a skeleton prospect object
+    setFetchError(null);
     setSelectedProspect({
       agent_id: currentUser.id,
       prospect_name: '',
@@ -103,7 +144,8 @@ const Prospects: React.FC = () => {
   };
 
   const handleViewProspect = async (prospect: Prospect) => {
-    setLoadingProspect(true);
+    if (openingId) return;
+    setOpeningId(prospect.id);
     setFetchError(null);
     try {
       const res = await apiCall(`/prospects/${prospect.id}`);
@@ -119,11 +161,11 @@ const Prospects: React.FC = () => {
       setIsModalOpen(true);
     } catch (e: any) {
       console.error('[Prospects] handleViewProspect failed:', e);
-      setFetchError(e?.message || 'Failed to load prospect details. Please try again.');
+      setFetchError(e?.message || 'Failed to load prospect details.');
       setSelectedProspect(prospect);
       setIsModalOpen(true);
     } finally {
-      setLoadingProspect(false);
+      setOpeningId(null);
     }
   };
 
@@ -136,355 +178,212 @@ const Prospects: React.FC = () => {
     exportProspectsToExcel(filteredProspects);
   };
 
-  const getStageBadge = (prospect: Prospect) => {
-    const { current_stage, appointment_status, sales_outcome } = prospect;
-
-    // Priority 1: Sales outcome overrides everything
-    if (sales_outcome === 'successful')
-      return <span className="px-2 py-1 rounded-full text-xs font-semibold bg-green-100 text-green-700">Successful</span>;
-    if (sales_outcome === 'unsuccessful')
-      return <span className="px-2 py-1 rounded-full text-xs font-semibold bg-red-100 text-red-700">Non-Successful</span>;
-    if (sales_outcome === 'kiv')
-      return <span className="px-2 py-1 rounded-full text-xs font-semibold bg-orange-100 text-orange-700">KIV</span>;
-
-    // Priority 2: Appointment completed → entered Sales Meeting
-    if (appointment_status === 'done')
-      return <span className="px-2 py-1 rounded-full text-xs font-semibold bg-cyan-100 text-cyan-700">Appointment Completed</span>;
-
-    // Priority 3: Appointment sub-states
-    if (appointment_status === 'declined')
-      return <span className="px-2 py-1 rounded-full text-xs font-semibold bg-red-100 text-red-700">Declined</span>;
-    if (appointment_status === 'scheduled')
-      return <span className="px-2 py-1 rounded-full text-xs font-semibold bg-indigo-100 text-indigo-700">Scheduled</span>;
-    if (appointment_status === 'rescheduled')
-      return <span className="px-2 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-700">Rescheduled</span>;
-    if (appointment_status === 'kiv')
-      return <span className="px-2 py-1 rounded-full text-xs font-semibold bg-orange-100 text-orange-700">KIV</span>;
-    if (appointment_status === 'not_done' || current_stage === ProspectStage.APPOINTMENT)
-      return <span className="px-2 py-1 rounded-full text-xs font-semibold bg-gray-200 text-gray-700">Not Scheduled</span>;
-
-    // Priority 4: Basic info stage
-    return <span className="px-2 py-1 rounded-full text-xs font-semibold bg-blue-100 text-blue-700">New Prospect</span>;
-  };
-
-  // Logic: 
-  // Agent -> Add
-  // Leader -> Add (own)
-  // Admin -> Add (any), can view/edit all
-  // Trainer / Master Trainer -> View Only (Cannot Add or Edit)
+  // Agents and group leaders add and edit their own. Everyone else opens a prospect to view it.
   const canAddProspect = currentUser?.role === UserRole.AGENT || currentUser?.role === UserRole.GROUP_LEADER;
   const isAdmin = currentUser?.role === UserRole.ADMIN;
   const isViewOnly = currentUser?.role === UserRole.MASTER_TRAINER || currentUser?.role === UserRole.TRAINER;
+  const actionFor = (p: Prospect) => (!isViewOnly && p.agent_id === currentUser?.id ? 'Edit' : 'View');
 
-  const formatDate = (val: any) => {
-    if (!val) return 'N/A';
-    const d = new Date(val);
-    return !isNaN(d.getTime()) ? d.toLocaleDateString() : 'N/A';
-  };
+  const closed = prospects.filter(p => p.sales_outcome === 'successful');
+  const totalACE = closed.reduce((sum, p) => sum + getProspectACE(p), 0);
+  const viewingClosed = stageFilter === 'successful';
 
-  const getProspectACE = (p: Prospect) =>
-    (p.products_sold || []).reduce((sum, prod) => sum + (prod.amount || 0), 0);
+  const hasData = prospects.length > 0;
+  const isFiltered = stageFilter !== 'all' || searchTerm !== '';
 
-  const getProspectProducts = (p: Prospect) =>
-    (p.products_sold || []).map(prod => prod.productName).filter(Boolean).join(', ') || '—';
+  const openButton = (p: Prospect) => (
+    <Button variant="ghost" size="sm" className="text-primary hover:text-primary" onClick={() => handleViewProspect(p)}>
+      {openingId === p.id && <Spinner />}
+      {actionFor(p)}
+    </Button>
+  );
 
-  const successfulProspects = prospects.filter(p => p.sales_outcome === 'successful');
-  const totalNOC = successfulProspects.length;
-  const totalACE = successfulProspects.reduce((sum, p) => sum + getProspectACE(p), 0);
-  const showSalesSummary = totalNOC > 0;
+  const phoneList = (
+    <Card className="gap-0 py-0">
+      <ul className="divide-y">
+        {filteredProspects.map(p => (
+          <li key={p.id} className="relative flex items-center gap-3 py-3 pr-3 pl-4 active:bg-muted">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-baseline justify-between gap-3">
+                {/* The whole row opens the prospect. */}
+                <button type="button" onClick={() => handleViewProspect(p)} className="min-w-0 rounded-sm text-left text-base leading-snug font-medium break-words outline-none after:absolute after:inset-0 focus-visible:after:ring-3 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset">
+                  <span className="sr-only">{actionFor(p)} </span>{p.prospect_name}
+                </button>
+                <span className="shrink-0 text-xs text-muted-foreground tabular-nums"><span className="sr-only">Last updated </span>{formatDate(p.updated_at)}</span>
+              </div>
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                <StageBadge prospect={p} />
+                <span className="text-sm text-muted-foreground tabular-nums">{p.prospect_phone}</span>
+              </div>
+              {p.sales_outcome === 'successful' && <p className="mt-1.5 text-sm break-words"><Sale prospect={p} /></p>}
+            </div>
+            {openingId === p.id ? <Spinner className="shrink-0 text-muted-foreground" /> : <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+
+  const table = (
+    <Card className="py-1">
+      <CardContent className="px-2">
+        <Table>
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead className="text-muted-foreground">Name</TableHead>
+              <TableHead className="text-muted-foreground">Phone</TableHead>
+              <TableHead className="text-muted-foreground">Stage</TableHead>
+              <TableHead className="text-muted-foreground">ACE and product</TableHead>
+              <TableHead className="text-muted-foreground">Last updated</TableHead>
+              <TableHead><span className="sr-only">Action</span></TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {filteredProspects.map(p => (
+              <TableRow key={p.id}>
+                <TableCell className="whitespace-normal">
+                  <div className="flex items-center gap-3">
+                    <PersonAvatar name={p.prospect_name} className="max-lg:hidden" />
+                    <span className="min-w-0 font-medium break-words">{p.prospect_name}</span>
+                  </div>
+                </TableCell>
+                <TableCell className="text-muted-foreground tabular-nums">{p.prospect_phone}</TableCell>
+                <TableCell><StageBadge prospect={p} /></TableCell>
+                <TableCell className="max-w-64 whitespace-normal">
+                  {p.sales_outcome === 'successful' ? <Sale prospect={p} /> : <span className="text-muted-foreground">–</span>}
+                </TableCell>
+                <TableCell className="text-muted-foreground tabular-nums">{formatDate(p.updated_at)}</TableCell>
+                <TableCell className="text-right">{openButton(p)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </CardContent>
+    </Card>
+  );
+
+  const cards = (
+    <ul className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-4">
+      {filteredProspects.map(p => (
+        <li key={p.id}>
+          <Card className="h-full gap-3">
+            <CardContent className="flex flex-1 flex-col items-start gap-2">
+              <div className="w-full">
+                <h2 className="font-medium break-words">{p.prospect_name}</h2>
+                <p className="text-muted-foreground tabular-nums">{p.prospect_phone}</p>
+              </div>
+              <StageBadge prospect={p} />
+              {p.sales_outcome === 'successful' && <p className="break-words"><Sale prospect={p} /></p>}
+            </CardContent>
+            <CardContent className="flex items-center justify-between">
+              <span className="text-xs text-muted-foreground tabular-nums"><span className="sr-only">Last updated </span>{formatDate(p.updated_at)}</span>
+              <span className="-mr-2">{openButton(p)}</span>
+            </CardContent>
+          </Card>
+        </li>
+      ))}
+    </ul>
+  );
 
   return (
-    <div className="space-y-6">
-      {fetchError && (
-        <div className="flex items-center gap-3 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm">
-          <AlertCircle className="w-4 h-4 flex-shrink-0" />
-          <span>{fetchError}</span>
-          <button onClick={() => setFetchError(null)} className="ml-auto text-red-500 hover:text-red-700 font-bold">×</button>
-        </div>
-      )}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <h1 className="text-2xl font-bold text-gray-900">Prospect Management</h1>
-        <div className="flex flex-wrap items-center gap-2">
-            {/* View Toggle */}
-            <div className="bg-gray-100 p-1 rounded-lg flex items-center mr-2">
-                <button 
-                    onClick={() => setViewMode('list')}
-                    className={`p-1.5 rounded-md transition-all ${viewMode === 'list' ? 'bg-white shadow text-blue-600' : 'text-gray-500 hover:text-gray-700'}`}
-                    title="List View"
-                >
-                    <LayoutList className="w-4 h-4" />
-                </button>
-                <button 
-                    onClick={() => setViewMode('card')}
-                    className={`p-1.5 rounded-md transition-all ${viewMode === 'card' ? 'bg-white shadow text-blue-600' : 'text-gray-500 hover:text-gray-700'}`}
-                    title="Card View"
-                >
-                    <LayoutGrid className="w-4 h-4" />
-                </button>
-            </div>
-
-            {(isAdmin || canAddProspect) && (
-                <button
-                onClick={handleExportExcel}
-                className="bg-white text-gray-700 border border-gray-300 px-4 py-2 rounded-lg hover:bg-gray-50 flex items-center shadow-sm transition-colors font-medium text-sm"
-                >
-                <Download className="w-4 h-4 mr-2" />
-                Export Excel
-                </button>
-            )}
-            {canAddProspect && (
-            <button 
-                onClick={handleCreateNew}
-                className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 flex items-center shadow-sm transition-colors font-medium text-sm"
-            >
-                <Plus className="w-4 h-4 mr-2" />
-                Add Prospect
-            </button>
-            )}
-        </div>
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-1">
+        <PageHeader
+          title="Prospects"
+          actions={
+            <>
+              {(isAdmin || canAddProspect) && (
+                <Button variant="outline" onClick={handleExportExcel} disabled={!hasData}>
+                  <Download aria-hidden /><span className="max-sm:sr-only">Export Excel</span>
+                </Button>
+              )}
+              {canAddProspect && <Button onClick={handleCreateNew}><Plus aria-hidden />Add prospect</Button>}
+            </>
+          }
+        />
+        {closed.length > 0 && (
+          <div className="flex flex-wrap items-center gap-x-3 text-sm text-muted-foreground">
+            <p>
+              <span className="font-medium text-foreground tabular-nums">{formatNumber(closed.length)}</span> closed {closed.length === 1 ? 'sale' : 'sales'},{' '}
+              <span className="font-medium text-foreground tabular-nums">{formatRM(totalACE)}</span> ACE
+            </p>
+            <Button variant="link" size="sm" className="px-0" onClick={() => setStageFilter(viewingClosed ? 'all' : 'successful')}>
+              {viewingClosed ? 'Show all prospects' : 'View closed sales'}
+            </Button>
+          </div>
+        )}
       </div>
 
-      {/* ── Closed Sales Summary ── */}
-      {showSalesSummary && (
-        <div className="grid grid-cols-2 gap-3 sm:flex sm:items-center sm:gap-4 bg-gradient-to-r from-green-600 to-emerald-600 rounded-xl p-4 text-white shadow-md">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-white/20 rounded-lg flex-shrink-0">
-              <CheckCircle className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="text-xs font-medium opacity-80 uppercase tracking-wide">Total Closed</p>
-              <p className="text-2xl font-bold leading-none">{totalNOC}</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-white/20 rounded-lg flex-shrink-0">
-              <DollarSign className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="text-xs font-medium opacity-80 uppercase tracking-wide">Total ACE</p>
-              <p className="text-2xl font-bold leading-none">RM {totalACE.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</p>
-            </div>
-          </div>
-          <button
-            onClick={() => setStageFilter('successful')}
-            className={`col-span-2 sm:col-span-1 sm:ml-auto text-xs font-semibold px-4 py-2 rounded-lg transition-colors border ${
-              stageFilter === 'successful'
-                ? 'bg-white text-green-700 border-white'
-                : 'border-white/50 text-white hover:bg-white/20'
-            }`}
-          >
-            {stageFilter === 'successful' ? '✓ Viewing Closed Sales' : 'View Closed Sales'}
-          </button>
-        </div>
+      {prospectsError && (
+        <LoadError title={hasData ? "The latest prospects didn't load" : "Your prospects didn't load"} onRetry={refetchProspects}>
+          {hasData ? 'This list may be out of date.' : undefined}
+        </LoadError>
       )}
 
-      {/* Filters */}
-      <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 space-y-3">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
-          {/* Search */}
-          <div className="relative flex-1 max-w-md">
-            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4" />
-            <input
-              type="text"
-              placeholder="Search by name or phone..."
-              className="w-full pl-10 pr-4 py-2 bg-gray-50 border border-gray-300 text-gray-900 rounded-lg focus-visible:ring-2 focus-visible:ring-blue-500 focus:outline-none"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-            />
+      {hasData ? (
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center gap-2">
+            <SearchInput label="Search prospects by name or phone" placeholder={isPhone ? 'Search' : 'Search name or phone'} value={searchTerm} onChange={e => setSearchTerm(e.target.value)} className="min-w-0 flex-1 md:max-w-sm" />
+            {isPhone ? (
+              <NativeSelect aria-label="Filter by stage" className="w-40 shrink-0" value={stageFilter} onChange={e => setStageFilter(e.target.value as StageFilter)}>
+                {stages.map(s => <NativeSelectOption key={s.value} value={s.value}>{s.value === 'all' ? 'All stages' : s.label} ({s.count})</NativeSelectOption>)}
+              </NativeSelect>
+            ) : (
+              <Segmented<'list' | 'card'>
+                label="View"
+                className="ml-auto"
+                value={viewMode}
+                onChange={setViewMode}
+                options={[
+                  { value: 'list', label: <LayoutList className="size-4" aria-hidden />, ariaLabel: 'List view' },
+                  { value: 'card', label: <LayoutGrid className="size-4" aria-hidden />, ariaLabel: 'Card view' },
+                ]}
+              />
+            )}
           </div>
-        </div>
-        {/* Status Filter Tabs */}
-        <div className="flex flex-wrap gap-2">
-          {([
-            { key: 'all',               label: 'All',                    active: 'bg-gray-700 text-white border-gray-700',     inactive: 'bg-white text-gray-600 border-gray-300 hover:border-gray-400 hover:bg-gray-50',     badge: 'bg-gray-100 text-gray-500',     badgeActive: 'bg-white/25 text-white' },
-            { key: 'new_prospect',      label: 'New Prospect',           active: 'bg-blue-600 text-white border-blue-600',     inactive: 'bg-white text-gray-600 border-gray-300 hover:border-blue-400 hover:bg-blue-50',     badge: 'bg-blue-50 text-blue-500',      badgeActive: 'bg-white/25 text-white' },
-            { key: 'appt_not_scheduled',label: 'Appt Not Scheduled',     active: 'bg-gray-500 text-white border-gray-500',     inactive: 'bg-white text-gray-600 border-gray-300 hover:border-gray-400 hover:bg-gray-50',     badge: 'bg-gray-100 text-gray-500',     badgeActive: 'bg-white/25 text-white' },
-            { key: 'appt_scheduled',    label: 'Appt Scheduled',         active: 'bg-indigo-600 text-white border-indigo-600', inactive: 'bg-white text-gray-600 border-gray-300 hover:border-indigo-400 hover:bg-indigo-50', badge: 'bg-indigo-50 text-indigo-500',  badgeActive: 'bg-white/25 text-white' },
-            { key: 'appt_completed',    label: 'Appt Completed',         active: 'bg-cyan-600 text-white border-cyan-600',     inactive: 'bg-white text-gray-600 border-gray-300 hover:border-cyan-400 hover:bg-cyan-50',     badge: 'bg-cyan-50 text-cyan-500',      badgeActive: 'bg-white/25 text-white' },
-            { key: 'declined',          label: 'Declined',               active: 'bg-red-500 text-white border-red-500',       inactive: 'bg-white text-gray-600 border-gray-300 hover:border-red-400 hover:bg-red-50',       badge: 'bg-red-50 text-red-500',        badgeActive: 'bg-white/25 text-white' },
-            { key: 'kiv',              label: 'KIV',                    active: 'bg-orange-500 text-white border-orange-500', inactive: 'bg-white text-gray-600 border-gray-300 hover:border-orange-400 hover:bg-orange-50', badge: 'bg-orange-50 text-orange-500',  badgeActive: 'bg-white/25 text-white' },
-            { key: 'successful',        label: 'Successful',             active: 'bg-green-600 text-white border-green-600',   inactive: 'bg-white text-gray-600 border-gray-300 hover:border-green-400 hover:bg-green-50',   badge: 'bg-green-50 text-green-500',    badgeActive: 'bg-white/25 text-white' },
-            { key: 'non_successful',    label: 'Non-Successful',         active: 'bg-red-700 text-white border-red-700',       inactive: 'bg-white text-gray-600 border-gray-300 hover:border-red-500 hover:bg-red-50',       badge: 'bg-red-50 text-red-600',        badgeActive: 'bg-white/25 text-white' },
-          ] as { key: ProspectStatus; label: string; active: string; inactive: string; badge: string; badgeActive: string }[]).map(tab => {
-            const isActive = stageFilter === tab.key;
-            return (
-              <button
-                key={tab.key}
-                onClick={() => setStageFilter(tab.key)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-sm font-medium transition-all ${isActive ? tab.active : tab.inactive}`}
-              >
-                {tab.label}
-                <span className={`text-xs px-1.5 py-0.5 rounded-full font-semibold ${isActive ? tab.badgeActive : tab.badge}`}>
-                  {stageCounts[tab.key]}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
 
-      {/* LIST VIEW */}
-      {viewMode === 'list' && (
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
-            <div className="overflow-x-auto">
-                <table className="w-full text-left">
-                <thead className="bg-gray-50 border-b border-gray-200">
-                    <tr>
-                    <th className="px-6 py-4 text-xs font-semibold text-gray-500 uppercase">Prospect Name</th>
-                    <th className="px-6 py-4 text-xs font-semibold text-gray-500 uppercase">Contact</th>
-                    <th className="px-6 py-4 text-xs font-semibold text-gray-500 uppercase">Stage</th>
-                    <th className="hidden md:table-cell px-6 py-4 text-xs font-semibold text-gray-500 uppercase">Product / ACE</th>
-                    <th className="hidden sm:table-cell px-6 py-4 text-xs font-semibold text-gray-500 uppercase">Last Updated</th>
-                    <th className="px-6 py-4 text-xs font-semibold text-gray-500 uppercase text-right">Action</th>
-                    </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                    {filteredProspects.map((prospect) => {
-                        const isOwner = prospect.agent_id === currentUser?.id;
-                        const canEdit = !isViewOnly && isOwner;
-
-                        return (
-                        <tr key={prospect.id} className="hover:bg-gray-50 transition-colors">
-                            <td className="px-6 py-4">
-                            <div className="flex items-center">
-                                <div className="w-8 h-8 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center mr-3 font-bold text-xs">
-                                {prospect.prospect_name.charAt(0)}
-                                </div>
-                                <span className="font-medium text-gray-900">{prospect.prospect_name}</span>
-                            </div>
-                            </td>
-                            <td className="px-6 py-4 text-sm text-gray-600">
-                            {prospect.prospect_phone}
-                            </td>
-                            <td className="px-6 py-4">
-                            {getStageBadge(prospect)}
-                            </td>
-                            <td className="hidden md:table-cell px-6 py-4">
-                              {prospect.sales_outcome === 'successful' ? (
-                                <div>
-                                  <div className="flex items-center gap-1 text-sm font-medium text-gray-800">
-                                    <Shield className="w-3.5 h-3.5 text-blue-500 flex-shrink-0" />
-                                    <span className="truncate max-w-[160px]">{getProspectProducts(prospect)}</span>
-                                  </div>
-                                  <div className="text-xs font-semibold text-green-700 mt-0.5">
-                                    RM {getProspectACE(prospect).toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                                  </div>
-                                </div>
-                              ) : (
-                                <span className="text-gray-300 text-sm">—</span>
-                              )}
-                            </td>
-                            <td className="hidden sm:table-cell px-6 py-4 text-sm text-gray-500">
-                            {formatDate(prospect.updated_at)}
-                            </td>
-                            <td className="px-6 py-4 text-right">
-                            <button
-                                onClick={() => handleViewProspect(prospect)}
-                                className={`${canEdit ? 'text-blue-600 hover:text-blue-800' : 'text-gray-500 hover:text-gray-700'} font-medium text-sm flex items-center justify-end w-full`}
-                            >
-                                {canEdit ? (
-                                    <>Edit <ChevronRight className="w-4 h-4 ml-1" /></>
-                                ) : (
-                                    <><Eye className="w-4 h-4 mr-1" /> View</>
-                                )}
-                            </button>
-                            </td>
-                        </tr>
-                        );
-                    })}
-                    {filteredProspects.length === 0 && (
-                    <tr>
-                        <td colSpan={6} className="px-6 py-8 text-center text-gray-500">
-                        No prospects found.
-                        </td>
-                    </tr>
-                    )}
-                </tbody>
-                </table>
-            </div>
-        </div>
-      )}
-
-      {/* CARD VIEW */}
-      {viewMode === 'card' && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-            {filteredProspects.map(prospect => {
-                const isOwner = prospect.agent_id === currentUser?.id;
-                const canEdit = !isViewOnly && isOwner;
-
+          {!isPhone && (
+            <div role="group" aria-label="Filter by stage" className="flex flex-wrap gap-0.5">
+              {stages.map(s => {
+                const active = stageFilter === s.value;
                 return (
-                    <div key={prospect.id} className={`bg-white rounded-xl shadow-sm border p-5 hover:shadow-md transition-all flex flex-col justify-between h-full ${
-                      prospect.sales_outcome === 'successful'
-                        ? 'border-green-200 hover:border-green-300'
-                        : 'border-gray-100 hover:border-blue-200'
-                    }`}>
-                        <div>
-                            <div className="flex justify-between items-start mb-4">
-                                <div className="flex items-center">
-                                    <div className={`w-10 h-10 rounded-full flex items-center justify-center mr-3 font-bold text-sm shadow-sm ${
-                                      prospect.sales_outcome === 'successful'
-                                        ? 'bg-green-100 text-green-700'
-                                        : 'bg-blue-100 text-blue-600'
-                                    }`}>
-                                        {prospect.prospect_name.charAt(0)}
-                                    </div>
-                                    <div className="overflow-hidden">
-                                        <h3 className="font-bold text-gray-900 truncate pr-2" title={prospect.prospect_name}>{prospect.prospect_name}</h3>
-                                        <div className="text-xs text-gray-500 flex items-center mt-0.5">
-                                            <Phone className="w-3 h-3 mr-1" /> {prospect.prospect_phone}
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
+                  <Button key={s.value} variant={active ? 'secondary' : 'ghost'} size="sm" aria-pressed={active} onClick={() => setStageFilter(s.value)} className={active ? undefined : 'text-muted-foreground'}>
+                    {s.label} <span className="font-normal tabular-nums">{s.count}</span>
+                  </Button>
+                );
+              })}
+            </div>
+          )}
 
-                            <div className="mb-4">
-                                {getStageBadge(prospect)}
-                            </div>
+          <p role="status" className="sr-only">{isFiltered ? `${filteredProspects.length} of ${prospects.length} prospects shown` : ''}</p>
 
-                            {/* Closed sale details */}
-                            {prospect.sales_outcome === 'successful' && (
-                              <div className="bg-green-50 border border-green-100 rounded-lg px-3 py-2.5 mb-3 space-y-1">
-                                <div className="flex items-center gap-1.5 text-xs text-gray-600">
-                                  <Shield className="w-3.5 h-3.5 text-blue-500 flex-shrink-0" />
-                                  <span className="font-medium truncate">{getProspectProducts(prospect)}</span>
-                                </div>
-                                <div className="flex items-center gap-1.5 text-sm font-bold text-green-700">
-                                  <DollarSign className="w-3.5 h-3.5 flex-shrink-0" />
-                                  RM {getProspectACE(prospect).toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                                </div>
-                              </div>
-                            )}
-                        </div>
-
-                        <div className="border-t border-gray-50 pt-3 flex items-center justify-between mt-auto">
-                            <div className="text-xs text-gray-400 flex items-center" title="Last Updated">
-                                <Calendar className="w-3 h-3 mr-1" />
-                                {formatDate(prospect.updated_at)}
-                            </div>
-                            <button
-                                onClick={() => handleViewProspect(prospect)}
-                                className={`${canEdit ? 'text-blue-600 hover:text-blue-800 bg-blue-50' : 'text-gray-600 hover:text-gray-800 bg-gray-50'} px-3 py-1.5 rounded-lg text-xs font-bold transition-colors`}
-                            >
-                                {canEdit ? 'Manage' : 'View'}
-                            </button>
-                        </div>
-                    </div>
-                )
-            })}
-            {filteredProspects.length === 0 && (
-                <div className="col-span-full py-12 text-center text-gray-500 bg-white rounded-xl border border-dashed border-gray-300">
-                    <User className="w-12 h-12 mx-auto mb-3 opacity-20" />
-                    <p>No prospects found.</p>
-                </div>
-            )}
+          {filteredProspects.length === 0 ? (
+            <Card>
+              <EmptyState icon={SearchX} title="No prospects found" action={<Button variant="outline" onClick={() => { setSearchTerm(''); setStageFilter('all'); }}>Clear search and filter</Button>}>
+                Nothing matches your search and stage filter.
+              </EmptyState>
+            </Card>
+          ) : isPhone ? phoneList : viewMode === 'list' ? table : cards}
         </div>
+      ) : isLoadingProspects ? (
+        <div className="flex flex-col gap-3" aria-busy="true" aria-label="Loading prospects">
+          <Skeleton className="h-9 w-full md:max-w-sm" />
+          <Card className="gap-0 py-0">
+            <div className="divide-y">
+              {[0, 1, 2, 3, 4, 5].map(i => <div key={i} className="px-4 py-3"><Skeleton className="h-8 w-full" /></div>)}
+            </div>
+          </Card>
+        </div>
+      ) : !prospectsError && (
+        <Card>
+          <EmptyState icon={Users} title="No prospects yet">
+            {canAddProspect ? 'Add your first prospect to start tracking appointments, meetings and sales.' : 'Prospects show here once agents add them.'}
+          </EmptyState>
+        </Card>
       )}
 
       {isModalOpen && selectedProspect && (
-        <ProspectCard 
-          prospect={selectedProspect} 
-          onClose={handleCloseModal} 
-        />
+        <ProspectCard prospect={selectedProspect} onClose={handleCloseModal} loadError={fetchError} />
       )}
     </div>
   );

@@ -1,27 +1,53 @@
-
 import React, { useState, useEffect } from 'react';
+import { Download, FileText } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { useAuth } from '../context/AuthContext';
-import { FileText, Download, Filter, PieChart, CheckCircle, XCircle, PauseCircle } from 'lucide-react';
-import { UserRole, Group } from '../types';
+import { UserRole, Group, Prospect } from '../types';
 import { apiCall } from '../services/apiClient';
+import { csvCell, formatNumber, formatRM } from '../utils/format';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { PageHeader } from '@/components/app/PageHeader';
+import { StatStrip } from '@/components/app/StatStrip';
+import { EmptyState, LoadError } from '@/components/app/states';
+
+const OutcomeBadge: React.FC<{ sale: Prospect }> = ({ sale }) => {
+  if (sale.sales_outcome === 'successful') return <Badge variant="success">Won</Badge>;
+  if (sale.sales_outcome === 'unsuccessful') return <Badge variant="destructive">Lost</Badge>;
+  return <Badge variant="warning">KIV</Badge>;
+};
+
+const productsOf = (sale: Prospect) => (sale.products_sold || []).map(p => p.productName).filter(Boolean).join(', ');
+const aceOf = (sale: Prospect) => (sale.products_sold || []).reduce((s, p) => s + (p.amount || 0), 0);
+
+/** Whole ringgit, with sen only when there are some. */
+const money = (v: number) => formatRM(v, Number.isInteger(v) ? 0 : 2);
 
 const Reports: React.FC = () => {
   const { currentUser } = useAuth();
-  const { getProspectsByScope, getGroupProspects } = useData();
+  const { getProspectsByScope, getGroupProspects, isLoadingProspects, prospectsError, refetchProspects } = useData();
 
   const [groups, setGroups] = useState<Group[]>([]);
 
-  useEffect(() => {
-    apiCall('/groups').then(res => setGroups(Array.isArray(res.data) ? res.data : [])).catch(() => {});
-  }, []);
+  const [groupsError, setGroupsError] = useState(false);
+
+  const fetchGroups = () => {
+    setGroupsError(false);
+    apiCall('/groups').then(res => setGroups(Array.isArray(res.data) ? res.data : [])).catch(() => setGroupsError(true));
+  };
+  useEffect(fetchGroups, []);
 
   // Filters State
   const [selectedGroupId, setSelectedGroupId] = useState<string>('all');
   const [selectedOutcome, setSelectedOutcome] = useState<string>('all');
   
   // 1. Get Base Data (based on user role, handles scoped access)
-  let allProspects = currentUser ? getProspectsByScope(currentUser) : [];
+  const scopedProspects = currentUser ? getProspectsByScope(currentUser) : [];
+  let allProspects = scopedProspects;
   
   // 2. Apply Group Filter (Trainer / Admin only)
   if (selectedGroupId !== 'all' && (currentUser?.role === UserRole.TRAINER || currentUser?.role === UserRole.ADMIN)) {
@@ -42,7 +68,6 @@ const Reports: React.FC = () => {
   // Calculate Metrics based on FILTERED data
   const successfulSales = closedSales.filter(p => p.sales_outcome === 'successful');
   const totalClosed = closedSales.length;
-  const totalSuccessful = successfulSales.length;
 
   // Re-calculate context metrics (Ignoring outcome filter for the top cards to show context)
   const contextClosedSales = selectedGroupId !== 'all'
@@ -82,7 +107,7 @@ const Reports: React.FC = () => {
     
     const csvContent = [
       headers.join(','),
-      ...rows.map(r => r.join(','))
+      ...rows.map(r => r.map(csvCell).join(','))
     ].join('\n');
 
     const blob = new Blob([csvContent], { type: 'text/csv' });
@@ -101,177 +126,116 @@ const Reports: React.FC = () => {
 
   const formatDate = (dateStr: string) => {
     const d = new Date(dateStr);
-    return !isNaN(d.getTime()) ? d.toLocaleDateString() : 'N/A';
+    return !isNaN(d.getTime()) ? d.toLocaleDateString('en-MY', { day: 'numeric', month: 'short', year: 'numeric' }) : 'N/A';
   };
 
+  const loading = isLoadingProspects && scopedProspects.length === 0;
+  // Nothing arrived, so the figures are unknown rather than zero.
+  const unknown = prospectsError && scopedProspects.length === 0;
+
   return (
-    <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <div>
-           <h1 className="text-2xl font-bold text-gray-900">Performance Reports</h1>
-           <p className="text-sm text-gray-500">Analyze conversion rates and outcome data.</p>
-        </div>
-        <button 
-          onClick={handleExportCSV}
-          className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 flex items-center shadow-sm"
-        >
-          <Download className="w-4 h-4 mr-2" />
-          Export Data
-        </button>
-      </div>
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title="Performance reports"
+        description="Conversion rate and outcomes of your prospects."
+        actions={<Button variant="outline" onClick={handleExportCSV} disabled={loading || unknown}><Download aria-hidden />Export data</Button>}
+      />
 
-      {/* Filters Area */}
-      <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex flex-wrap gap-4 items-center">
-         <div className="flex items-center text-sm font-bold text-gray-700 mr-2">
-            <Filter className="w-4 h-4 mr-2" /> Filters:
-         </div>
-         
-         {isTrainer && (
-             <select 
-               value={selectedGroupId}
-               onChange={(e) => setSelectedGroupId(e.target.value)}
-               className="bg-gray-50 border border-gray-300 text-gray-900 rounded-md shadow-sm text-sm p-2 focus-visible:ring-blue-500 focus-visible:border-blue-500"
-             >
-               <option value="all">All Managed Groups</option>
-               {visibleGroups.map(g => (
-                   <option key={g.id} value={g.id}>{g.name}</option>
-               ))}
-             </select>
-         )}
+      {prospectsError && (
+        <LoadError title={unknown ? "The report didn't load" : "The latest prospects didn't load"} onRetry={refetchProspects}>
+          {unknown ? 'Missing figures show as a dash, not as zero.' : 'These figures may be out of date.'}
+        </LoadError>
+      )}
+      {isTrainer && groupsError && (
+        <LoadError title="Your groups didn't load" onRetry={fetchGroups}>You can't filter by group until they do.</LoadError>
+      )}
 
-         <select 
-            value={selectedOutcome}
-            onChange={(e) => setSelectedOutcome(e.target.value)}
-            className="bg-gray-50 border border-gray-300 text-gray-900 rounded-md shadow-sm text-sm p-2 focus-visible:ring-blue-500 focus-visible:border-blue-500"
-         >
-            <option value="all">All Outcomes</option>
-            <option value="successful">Won (Successful)</option>
-            <option value="unsuccessful">Lost (Unsuccessful)</option>
-            <option value="kiv">KIV</option>
-         </select>
-      </div>
-
-      {/* Summary Metrics */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 flex flex-col justify-between">
-             <div className="flex justify-between items-start">
-                <div>
-                   <p className="text-sm font-medium text-gray-500">Avg. Conversion Rate</p>
-                   <h3 className="text-3xl font-bold text-gray-900 mt-1">{Math.round(conversionRate)}%</h3>
-                </div>
-                <div className="p-2 bg-purple-50 text-purple-600 rounded-lg">
-                   <PieChart className="w-6 h-6" />
-                </div>
-             </div>
-             <div className="mt-4 w-full bg-gray-100 h-2 rounded-full overflow-hidden">
-                <div className="bg-purple-600 h-full" style={{ width: `${conversionRate}%` }}></div>
-             </div>
-             <p className="text-xs text-gray-400 mt-2">Based on current filters</p>
-          </div>
-
-          <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
-             <div className="flex justify-between items-start">
-                <div>
-                   <p className="text-sm font-medium text-gray-500">Filtered Sales Count</p>
-                   <h3 className="text-3xl font-bold text-gray-900 mt-1">{totalClosed}</h3>
-                </div>
-                <div className="p-2 bg-blue-50 text-blue-600 rounded-lg">
-                   <FileText className="w-6 h-6" />
-                </div>
-             </div>
-             <p className="text-xs text-gray-400 mt-2">Matching records found</p>
-          </div>
-
-          <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
-             <div className="flex justify-between items-start">
-                <div>
-                   <p className="text-sm font-medium text-gray-500">Total Revenue (Filtered)</p>
-                   <h3 className="text-3xl font-bold text-gray-900 mt-1">RM {totalRevenue.toLocaleString()}</h3>
-                </div>
-                <div className="p-2 bg-green-50 text-green-600 rounded-lg">
-                   <CheckCircle className="w-6 h-6" />
-                </div>
-             </div>
-             <p className="text-xs text-gray-400 mt-2">FYC from displayed records</p>
-          </div>
-      </div>
-
-      <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
-        <div className="flex items-center justify-between mb-6 pb-4 border-b">
-           <div className="flex items-center text-gray-800 font-bold">
-             Detailed Data Log
-           </div>
-           <div className="text-sm text-gray-500">
-              Showing {closedSales.length} results
-           </div>
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap gap-2">
+          {isTrainer && (
+            <NativeSelect aria-label="Group" className="max-sm:w-51 max-sm:shrink-0" value={selectedGroupId} onChange={e => setSelectedGroupId(e.target.value)}>
+              <NativeSelectOption value="all">All managed groups</NativeSelectOption>
+              {visibleGroups.map(g => <NativeSelectOption key={g.id} value={g.id}>{g.name}</NativeSelectOption>)}
+            </NativeSelect>
+          )}
+          <NativeSelect aria-label="Outcome" className="max-sm:flex-1" value={selectedOutcome} onChange={e => setSelectedOutcome(e.target.value)}>
+            <NativeSelectOption value="all">All outcomes</NativeSelectOption>
+            <NativeSelectOption value="successful">Won</NativeSelectOption>
+            <NativeSelectOption value="unsuccessful">Lost</NativeSelectOption>
+            <NativeSelectOption value="kiv">KIV</NativeSelectOption>
+          </NativeSelect>
         </div>
 
-        <div className="overflow-x-auto">
-             <table className="min-w-full text-left">
-               <thead className="bg-gray-50 border-b border-gray-200">
-                 <tr>
-                   <th className="px-6 py-3 text-xs font-bold text-gray-500 uppercase tracking-wider">Date</th>
-                   <th className="px-6 py-3 text-xs font-bold text-gray-500 uppercase tracking-wider">Client Name</th>
-                   <th className="px-6 py-3 text-xs font-bold text-gray-500 uppercase tracking-wider">Product</th>
-                   <th className="px-6 py-3 text-xs font-bold text-gray-500 uppercase tracking-wider text-center">Outcome</th>
-                   <th className="px-6 py-3 text-xs font-bold text-gray-500 uppercase tracking-wider">Notes / Reason</th>
-                   <th className="px-6 py-3 text-xs font-bold text-gray-500 uppercase tracking-wider text-right">FYC (MYR)</th>
-                 </tr>
-               </thead>
-               <tbody className="bg-white divide-y divide-gray-100">
-                 {closedSales.map((sale) => (
-                    <tr key={sale.id} className="hover:bg-gray-50 transition-colors">
-                        <td className="px-6 py-4 text-sm text-gray-600">
-                            {formatDate(sale.updated_at)}
-                        </td>
-                        <td className="px-6 py-4 font-medium text-gray-900">
-                            {sale.prospect_name}
-                        </td>
-                        <td className="px-6 py-4 text-sm text-gray-600">
-                            {(sale.products_sold || []).map(p => p.productName).filter(Boolean).join(', ') || '-'}
-                        </td>
-                        <td className="px-6 py-4 text-center">
-                            {sale.sales_outcome === 'successful' && (
-                                <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-green-100 text-green-700">
-                                    <CheckCircle className="w-3 h-3 mr-1" /> Won
-                                </span>
-                            )}
-                            {sale.sales_outcome === 'unsuccessful' && (
-                                <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-red-100 text-red-700">
-                                    <XCircle className="w-3 h-3 mr-1" /> Lose
-                                </span>
-                            )}
-                            {sale.sales_outcome === 'kiv' && (
-                                <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-700">
-                                    <PauseCircle className="w-3 h-3 mr-1" /> KIV
-                                </span>
-                            )}
-                        </td>
-                        <td className="px-6 py-4 text-sm text-gray-500 italic">
-                            {sale.sales_outcome === 'unsuccessful' ? (
-                                sale.unsuccessful_reason
-                            ) : (
-                                sale.sales_outcome === 'successful' ? 'Completed' : 'Pending'
-                            )}
-                        </td>
-                        <td className="px-6 py-4 text-right font-mono text-gray-900">
-                            {sale.sales_outcome === 'successful'
-                                ? (sale.products_sold || []).reduce((s, p) => s + (p.amount || 0), 0).toLocaleString()
-                                : <span className="text-gray-300">-</span>}
-                        </td>
-                    </tr>
-                 ))}
-                 {closedSales.length === 0 && (
-                     <tr>
-                         <td colSpan={6} className="px-6 py-12 text-center text-gray-500">
-                             No records found matching your filters.
-                         </td>
-                     </tr>
-                 )}
-               </tbody>
-             </table>
-        </div>
+        <StatStrip
+          loading={loading}
+          stats={[
+            { label: 'Conversion rate', value: unknown ? null : `${Math.round(conversionRate)}%`, hint: 'Based on current filters' },
+            { label: 'Records', value: unknown ? null : formatNumber(totalClosed), hint: 'Won, lost or KIV' },
+            { label: 'ACE', value: unknown ? null : money(totalRevenue), hint: 'From the won prospects below' },
+          ]}
+        />
       </div>
+
+      {loading ? <Skeleton className="h-80 w-full" /> : !unknown && (
+        <Card>
+          <CardHeader>
+            <CardTitle role="heading" aria-level={2}>Outcomes</CardTitle>
+            <CardAction className="text-sm text-muted-foreground tabular-nums">{formatNumber(closedSales.length)} {closedSales.length === 1 ? 'result' : 'results'}</CardAction>
+          </CardHeader>
+          {closedSales.length === 0 ? (
+            <CardContent>
+              <EmptyState icon={FileText} title="No records found" className="py-8">Prospects marked won, lost or KIV show here.{selectedGroupId !== 'all' || selectedOutcome !== 'all' ? ' Try another filter.' : ''}</EmptyState>
+            </CardContent>
+          ) : (
+            <CardContent className="px-2">
+              <ul className="divide-y md:hidden">
+                {closedSales.map(sale => {
+                  const details = [productsOf(sale), sale.sales_outcome === 'unsuccessful' && sale.unsuccessful_reason].filter(Boolean).join(', ');
+                  return (
+                    <li key={sale.id} className="px-2 py-3">
+                      <div className="flex items-baseline justify-between gap-3">
+                        <span className="min-w-0 font-medium break-words">{sale.prospect_name}</span>
+                        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{formatDate(sale.updated_at)}</span>
+                      </div>
+                      <div className="mt-1.5 flex items-center justify-between gap-3">
+                        <OutcomeBadge sale={sale} />
+                        {sale.sales_outcome === 'successful' && <span className="font-medium whitespace-nowrap tabular-nums">{money(aceOf(sale))}</span>}
+                      </div>
+                      {details && <p className="mt-1.5 break-words text-muted-foreground">{details}</p>}
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className="max-md:hidden">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead className="text-muted-foreground">Date</TableHead>
+                      <TableHead className="text-muted-foreground">Client</TableHead>
+                      <TableHead className="text-muted-foreground">Outcome</TableHead>
+                      <TableHead className="text-muted-foreground">Product</TableHead>
+                      <TableHead className="text-muted-foreground">Reason if lost</TableHead>
+                      <TableHead className="text-right text-muted-foreground">ACE</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {closedSales.map(sale => (
+                      <TableRow key={sale.id}>
+                        <TableCell className="py-3 text-muted-foreground tabular-nums">{formatDate(sale.updated_at)}</TableCell>
+                        <TableCell className="font-medium whitespace-normal">{sale.prospect_name}</TableCell>
+                        <TableCell><OutcomeBadge sale={sale} /></TableCell>
+                        <TableCell className="whitespace-normal">{productsOf(sale) || <span className="text-muted-foreground">–</span>}</TableCell>
+                        <TableCell className="whitespace-normal">{(sale.sales_outcome === 'unsuccessful' && sale.unsuccessful_reason) || <span className="text-muted-foreground">–</span>}</TableCell>
+                        <TableCell className="text-right font-medium tabular-nums">{sale.sales_outcome === 'successful' ? money(aceOf(sale)) : <span className="font-normal text-muted-foreground">–</span>}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </CardContent>
+          )}
+        </Card>
+      )}
     </div>
   );
 };

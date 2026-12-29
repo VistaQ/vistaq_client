@@ -49,8 +49,8 @@ describe('Reports', () => {
     renderReports();
     // Wait for groups to load from the async API call
     await waitFor(() => {
-      // The trainer sees group filter with "All Managed Groups" option
-      expect(screen.getByText('All Managed Groups')).toBeInTheDocument();
+      // The trainer sees group filter with "All managed groups" option
+      expect(screen.getByText('All managed groups')).toBeInTheDocument();
       // The trainer's managed group should appear in the dropdown
       expect(screen.getAllByText(td.groups.mdrt_stars.name).length).toBeGreaterThan(0);
     }, { timeout: 3000 });
@@ -61,7 +61,7 @@ describe('Reports', () => {
     renderReports();
     // Wait for groups to load from the async API call
     await waitFor(() => {
-      expect(screen.getByText('All Managed Groups')).toBeInTheDocument();
+      expect(screen.getByText('All managed groups')).toBeInTheDocument();
       // Admin sees all groups
       expect(screen.getAllByText(td.groups.mdrt_stars.name).length).toBeGreaterThan(0);
       expect(screen.getAllByText(td.groups.kpi_busters.name).length).toBeGreaterThan(0);

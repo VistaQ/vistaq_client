@@ -9,7 +9,10 @@ import GlobalNotification from './components/GlobalNotification';
 import SessionTimeoutModal from './components/SessionTimeoutModal';
 import ProtectedRoute from './components/ProtectedRoute';
 import AdminRoute from './components/AdminRoute';
-import Spinner from './components/ui/Spinner';
+import { Spinner } from '@/components/ui/spinner';
+import { Toaster } from '@/components/ui/sonner';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { ConfirmHost } from '@/components/app/confirm';
 
 // Lazy-load all page components so Vite splits them into separate chunks.
 // Only the chunk for the active page is downloaded and parsed.
@@ -40,7 +43,7 @@ const Notifications = React.lazy(() => import('./pages/Notifications'));
 
 const PageSpinner: React.FC = () => (
   <div className="flex h-full min-h-[60vh] items-center justify-center">
-    <Spinner size="lg" />
+    <Spinner className="size-6 text-muted-foreground" />
   </div>
 );
 
@@ -58,7 +61,10 @@ const App: React.FC = () => {
     <AuthProvider>
       <DataProvider>
         <NotificationProvider>
+        <TooltipProvider>
         <GlobalNotification />
+        <Toaster position="top-center" duration={6000} closeButton />
+        <ConfirmHost />
         <SessionTimeoutModal />
         <Suspense fallback={<PageSpinner />}>
           <Routes>
@@ -109,6 +115,7 @@ const App: React.FC = () => {
             <Route path="/" element={<Navigate to="/dashboard" replace />} />
           </Routes>
         </Suspense>
+        </TooltipProvider>
         </NotificationProvider>
       </DataProvider>
     </AuthProvider>
