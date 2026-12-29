@@ -17,7 +17,6 @@ import { PersonAvatar } from '@/components/app/PersonAvatar';
 import { useAuth } from '../context/AuthContext';
 import { User, UserRole } from '../types';
 import { useScrollRestoration } from '../hooks/useScrollRestoration';
-import NotificationBell from './NotificationBell';
 import WelcomeModal from './WelcomeModal';
 import WhatsNewModal from './WhatsNewModal';
 
@@ -79,15 +78,14 @@ const AppSidebar: React.FC = () => {
   const { currentUser, logout } = useAuth();
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const { setOpenMobile, isMobile } = useSidebar();
+  const { setOpenMobile } = useSidebar();
 
   return (
     <Sidebar>
-      <SidebarHeader className="h-16 flex-row items-center justify-between px-4">
+      <SidebarHeader className="h-16 flex-row items-center px-4">
         <Link to="/dashboard" className="rounded-md outline-offset-4">
           <img src="/vistaq-logo.png" alt="VistaQ" className="h-8 w-auto" />
         </Link>
-        {!isMobile && <NotificationBell className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-white aria-expanded:bg-sidebar-accent aria-expanded:text-white" />}
       </SidebarHeader>
 
       <SidebarContent className="gap-0 px-1">
@@ -179,9 +177,8 @@ const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     <SidebarProvider>
       <AppSidebar />
       <SidebarInset className="min-w-0 bg-background">
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between bg-sidebar px-4 xl:hidden">
+        <header className="sticky top-0 z-30 flex h-14 items-center bg-sidebar px-4 xl:hidden">
           <Link to="/dashboard" className="flex h-11 items-center rounded-md"><img src="/vistaq-logo.png" alt="VistaQ" className="h-7 w-auto" /></Link>
-          <NotificationBell className="-mr-2 text-white hover:bg-sidebar-accent hover:text-white aria-expanded:bg-sidebar-accent aria-expanded:text-white" />
         </header>
         <div className="mx-auto w-full max-w-7xl flex-1 px-4 pt-6 pb-24 sm:px-6 xl:px-8 xl:pt-8 xl:pb-12">
           {children}

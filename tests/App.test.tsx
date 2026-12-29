@@ -54,6 +54,14 @@ describe('App', () => {
     expect(screen.queryByRole('heading', { name: 'Import Data' })).not.toBeInTheDocument();
   });
 
+  it('sends an old /notifications link to the dashboard', async () => {
+    openApp('mdrt_stars_agent', '/notifications');
+
+    const menu = await screen.findByRole('navigation', { name: 'Main' });
+
+    expect(await within(menu).findByRole('link', { name: 'Dashboard', current: 'page' })).toBeInTheDocument();
+  });
+
   it('opens /import for an admin', async () => {
     openApp('admin', '/import');
 
