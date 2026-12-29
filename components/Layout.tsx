@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   BarChart2, ChartPie, BookOpen, CalendarDays, ChevronsUpDown, FileText, Gift, GraduationCap, HelpCircle,
@@ -16,6 +16,7 @@ import {
 import { PersonAvatar } from '@/components/app/PersonAvatar';
 import { useAuth } from '../context/AuthContext';
 import { User, UserRole } from '../types';
+import { useScrollRestoration } from '../hooks/useScrollRestoration';
 import NotificationBell from './NotificationBell';
 import WelcomeModal from './WelcomeModal';
 import WhatsNewModal from './WhatsNewModal';
@@ -98,8 +99,8 @@ const AppSidebar: React.FC = () => {
                 <SidebarMenu>
                   {section.items.map(({ to, label, icon: Icon }) => (
                     <SidebarMenuItem key={to}>
-                      <SidebarMenuButton asChild isActive={pathname === to} className="h-9 gap-3 px-3 pointer-coarse:h-11">
-                        <Link to={to} aria-current={pathname === to ? 'page' : undefined} onClick={() => setOpenMobile(false)}>
+                      <SidebarMenuButton asChild isActive={isAt(pathname, to)} className="h-9 gap-3 px-3 pointer-coarse:h-11">
+                        <Link to={to} aria-current={isAt(pathname, to) ? 'page' : undefined} onClick={() => setOpenMobile(false)}>
                           <Icon aria-hidden /> <span>{label}</span>
                         </Link>
                       </SidebarMenuButton>
@@ -146,7 +147,7 @@ const BottomTabs: React.FC = () => {
   const { pathname } = useLocation();
   const { openMobile, setOpenMobile } = useSidebar();
   const tabs = tabsFor(currentUser?.role);
-  const inTabs = tabs.some(t => t.to === pathname);
+  const inTabs = tabs.some(t => isAt(pathname, t.to));
   const tabClass = (active: boolean) => cn(
     'flex min-h-14 flex-1 flex-col items-center justify-center gap-1 text-xs font-medium outline-none focus-visible:bg-secondary',
     active ? 'text-primary' : 'text-muted-foreground',
@@ -155,8 +156,8 @@ const BottomTabs: React.FC = () => {
   return (
     <nav aria-label="Quick access" className="fixed inset-x-0 bottom-0 z-30 flex border-t bg-card pb-[env(safe-area-inset-bottom)] xl:hidden">
       {tabs.map(({ to, label, short, icon: Icon }) => (
-        <Link key={to} to={to} aria-current={pathname === to ? 'page' : undefined} className={tabClass(pathname === to)}>
-          <Icon className="size-5" strokeWidth={pathname === to ? 2.25 : 1.75} aria-hidden /> {short ?? label}
+        <Link key={to} to={to} aria-current={isAt(pathname, to) ? 'page' : undefined} className={tabClass(isAt(pathname, to))}>
+          <Icon className="size-5" strokeWidth={isAt(pathname, to) ? 2.25 : 1.75} aria-hidden /> {short ?? label}
         </Link>
       ))}
       <button type="button" aria-haspopup="dialog" aria-expanded={openMobile} onClick={() => setOpenMobile(true)} className={tabClass(!inTabs)}>
@@ -166,11 +167,13 @@ const BottomTabs: React.FC = () => {
   );
 };
 
-const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { pathname } = useLocation();
+/** A page below another one, such as a single prospect, keeps the parent marked in the menu. */
+function isAt(pathname: string, to: string) {
+  return pathname === to || pathname.startsWith(`${to}/`);
+}
 
-  // The page itself scrolls, so a new page has to start at its top.
-  useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
+const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  useScrollRestoration();
 
   return (
     <SidebarProvider>
