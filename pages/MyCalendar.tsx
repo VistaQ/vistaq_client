@@ -96,6 +96,8 @@ const hasEnded = (item: CalItem, now: Date) => {
     else if (item.endTime) {
         const [h, m] = item.endTime.split(':').map(Number);
         if (!isNaN(h) && !isNaN(m)) end.setHours(h, m, 0, 0);
+        // An end before the start is on the next day.
+        if (end < new Date(item.date)) end.setDate(end.getDate() + 1);
     }
     return end < now;
 };

@@ -155,6 +155,17 @@ describe('MyCalendar on Wednesday 10 June 2026 in Malaysia', () => {
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 
+  it('keeps an event that runs past midnight joinable until it ends', async () => {
+    serveEvents(event('e1', 'Late webinar', '2026-06-10T23:00:00+08:00', '2026-06-11T01:00:00+08:00', { type: 'Online', meeting_link: 'https://meet.example.com/late', venue: null }));
+    loginAs('mdrt_stars_agent');
+    renderCalendar();
+
+    const today = await screen.findByRole('region', { name: /Wednesday 10 June/ });
+
+    expect(await within(today).findByRole('button', { name: 'Late webinar' })).toBeInTheDocument();
+    expect(within(today).getByRole('link', { name: /Join/ })).toHaveAttribute('href', 'https://meet.example.com/late');
+  });
+
   const openDetails = async (extra: object) => {
     serveEvents(event('e1', 'Quarter close', '2026-06-18T09:00:00+08:00', '2026-06-18T10:30:00+08:00', extra));
     loginAs('mdrt_stars_agent');
