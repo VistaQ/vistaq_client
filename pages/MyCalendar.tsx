@@ -12,6 +12,8 @@ import { ITEM_TYPE_STYLES, CANCELLED_ITEM_STYLE, CalItemType } from '../constant
 import { formChanged } from '../utils/formChanged';
 import { dayLabel } from '../utils/schedule';
 import { cn } from '@/lib/utils';
+import { ChoiceList as SingleChoiceList } from '../components/prospects/ChoiceList';
+import type { Choice } from '../components/prospects/ChoiceList';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -603,8 +605,14 @@ const EMPTY_FORM = {
     allGroups: false,
     allAgents: false,
     status: 'upcoming' as 'upcoming' | 'completed' | 'cancelled',
+    visibility: 'private' as 'private' | 'public',
 };
 type EventForm = typeof EMPTY_FORM;
+
+const VISIBILITY: Choice<EventForm['visibility']>[] = [
+    { value: 'private', label: 'Private', hint: 'Shown only in VistaQ, to the people you choose.' },
+    { value: 'public', label: 'Public', hint: "Anyone with its link can also open it without signing in, and sees any meeting link. Copy the link from the event's details." },
+];
 type FormErrors = Partial<Record<'eventTitle' | 'date' | 'startTime' | 'meetingLink' | 'venue' | 'description' | 'audience', string>>;
 
 const Required = () => <span aria-hidden className="-ml-1 text-destructive">*</span>;
@@ -829,7 +837,7 @@ const Calendar: React.FC<{ currentUser: User }> = ({ currentUser }) => {
             }
             const groupIds = evt.groupIds || [];
             setEditingEvent(evt);
-            form = { eventTitle: evt.event_title, description: evt.description || '', date: dateStr, startTime: startTimeStr, endTime: endTimeStr, eventType: evt.type === 'Online' ? 'online' : 'face-to-face', venue: evt.venue || '', meetingLink: evt.meeting_link || '', groupIds, targetAgentIds: evt.agentIds || [], allGroups: false, allAgents: isGroupLeader && groupIds.length > 0, status: (evt.status || 'upcoming') as EventForm['status'] };
+            form = { eventTitle: evt.event_title, description: evt.description || '', date: dateStr, startTime: startTimeStr, endTime: endTimeStr, eventType: evt.type === 'Online' ? 'online' : 'face-to-face', venue: evt.venue || '', meetingLink: evt.meeting_link || '', groupIds, targetAgentIds: evt.agentIds || [], allGroups: false, allAgents: isGroupLeader && groupIds.length > 0, status: (evt.status || 'upcoming') as EventForm['status'], visibility: evt.visibility === 'public' ? 'public' : 'private' };
         } else {
             setEditingEvent(null);
             // A leader's event goes to their whole group unless they untick it, so the box starts ticked.
@@ -902,6 +910,8 @@ const Calendar: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                 ? [currentUser.id]
                 : formData.targetAgentIds.length > 0 ? formData.targetAgentIds : undefined,
             status: editingEvent && formData.status !== openedWith.status ? formData.status : undefined,
+            // Agents get no choice: the API decides for them.
+            visibility: isAgent || (editingEvent && formData.visibility === openedWith.visibility) ? undefined : formData.visibility,
         };
         setSaving(true);
         try {
@@ -1158,6 +1168,18 @@ const Calendar: React.FC<{ currentUser: User }> = ({ currentUser }) => {
                                     </div>
                                 )}
                                 {errorFor('audience')}
+                            </FieldSet>
+                        )}
+
+                        {!isAgent && (
+                            <FieldSet>
+                                <FieldLegend variant="label">Who can see it</FieldLegend>
+                                <SingleChoiceList
+                                    label="Who can see it"
+                                    choices={VISIBILITY}
+                                    value={formData.visibility}
+                                    onChange={visibility => change({ visibility })}
+                                />
                             </FieldSet>
                         )}
                     </FieldGroup>

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
@@ -224,6 +224,21 @@ describe('MyCalendar on Wednesday 10 June 2026 in Malaysia', () => {
     expect(updates[0]).not.toHaveProperty('groupIds');
   });
 
+  it('makes a public event private when it is edited', async () => {
+    serveEvents(event('e1', 'Team huddle', '2026-06-18T15:00:00+08:00', '2026-06-18T16:00:00+08:00', { visibility: 'public' }));
+    const updates = recordUpdates();
+    loginAs('admin');
+    renderCalendar();
+
+    const form = await openForEditing(/^Thursday 18 June 2026, 1 item/, 'Team huddle');
+    expect(within(form).getByRole('radio', { name: 'Public' })).toBeChecked();
+    await userEvent.click(within(form).getByRole('radio', { name: 'Private' }));
+    await userEvent.click(within(form).getByRole('button', { name: 'Update event' }));
+
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]).toMatchObject({ visibility: 'private' });
+  });
+
   it('keeps the form open and says why when an event is not saved', async () => {
     serveEvents(event('e1', 'Team huddle', '2026-06-18T15:00:00+08:00', '2026-06-18T16:00:00+08:00'));
     server.use(http.put('*/events/:id', () => HttpResponse.json({ message: 'endDate must be after startDate' }, { status: 400 })));
@@ -251,6 +266,57 @@ describe('MyCalendar on Wednesday 10 June 2026 in Malaysia', () => {
     }
     expect(screen.getByLabelText(/^Title/)).toHaveFocus();
     expect(sent).not.toHaveBeenCalled();
+  });
+});
+
+describe('MyCalendar — a public or private event', () => {
+  /** Fills in a new event and publishes it. Returns what was sent. */
+  async function publish(userKey: Parameters<typeof loginAs>[0], choose: () => Promise<void> = async () => {}) {
+    const sent: Record<string, unknown>[] = [];
+    server.use(http.post('*/events', async ({ request }) => {
+      sent.push(await request.json() as Record<string, unknown>);
+      return HttpResponse.json({ data: { id: 'new' } }, { status: 201 });
+    }));
+    loginAs(userKey);
+    renderCalendar();
+    await openCreateEventModal();
+
+    await userEvent.type(screen.getByLabelText(/^Title/), 'Town hall');
+    fireEvent.change(screen.getByLabelText(/^Date/), { target: { value: '2099-06-18' } });
+    fireEvent.change(screen.getByLabelText(/^Start time/), { target: { value: '09:00' } });
+    await userEvent.type(screen.getByLabelText(/^Meeting link/), 'https://meet.example.com/x');
+    await userEvent.type(screen.getByLabelText(/^Description/), 'Quarter close');
+    // A leader's own group is chosen already, and an agent's event is only for them.
+    if (userKey !== 'mdrt_stars_leader' && userKey !== 'mdrt_stars_agent') {
+      await userEvent.click(await screen.findByRole('checkbox', { name: td.groups.mdrt_stars.name }));
+    }
+    await choose();
+    await userEvent.click(screen.getByRole('button', { name: 'Publish event' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    return sent[0];
+  }
+
+  it.each<[string, Parameters<typeof loginAs>[0]]>([
+    ['an admin', 'admin'],
+    ['a master trainer', 'masterTrainer1'],
+    ['a trainer', 'mdrt_stars_trainer'],
+    ['a group leader', 'mdrt_stars_leader'],
+  ])('keeps an event from %s private unless they choose otherwise', async (_who, userKey) => {
+    expect(await publish(userKey)).toMatchObject({ title: 'Town hall', visibility: 'private' });
+  });
+
+  it('publishes a public event', async () => {
+    const sent = await publish('mdrt_stars_trainer', () => userEvent.click(screen.getByRole('radio', { name: 'Public' })));
+
+    expect(sent).toMatchObject({ visibility: 'public' });
+  });
+
+  it("leaves an agent's own event to the API, without a choice", async () => {
+    const sent = await publish('mdrt_stars_agent', async () => {
+      expect(screen.queryByRole('radio', { name: 'Public' })).not.toBeInTheDocument();
+    });
+
+    expect(sent).not.toHaveProperty('visibility');
   });
 });
 
