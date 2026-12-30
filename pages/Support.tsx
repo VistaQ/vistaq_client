@@ -147,7 +147,7 @@ const AGENT_FAQS = [
     },
     {
         question: 'How do I join a coaching session?',
-        answer: 'Go to the Coaching page. Sessions show a "Join session" button that becomes active 15 minutes before the session starts and closes 15 minutes after it ends. You must join within this window to be marked as attended.',
+        answer: 'Go to the Coaching page. Each session shows a "Join session" button from 2 hours before it starts until 2 hours after it ends. You must join within this window to be marked as attended.',
     },
     {
         question: 'How do I view my points and badge level?',
