@@ -575,7 +575,7 @@ const Coaching: React.FC = () => {
             <AlertDialogTitle>Cancel this session?</AlertDialogTitle>
             <AlertDialogDescription>
               {cancelling && <span className="font-medium text-foreground">{cancelling.title}, {formatDayInText(new Date(cancelling.start_date), new Date())}, {formatTimeRange(cancelling)}. </span>}
-              Agents will be notified and the time slot will be freed.
+              The app won't notify the agents, so please let them know yourself. The time slot will be freed.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
